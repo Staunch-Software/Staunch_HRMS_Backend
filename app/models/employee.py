@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.crypto import EncryptedString
@@ -84,6 +84,15 @@ class Employee(Base, TimestampMixin):
     contract_start_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     contract_end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     stipend_amount: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
+
+    # --- Exemptions (senior officials) ---
+    # attendance_exempt: left out of monthly attendance processing (no LOP).
+    # payroll_exempt: left out of payroll runs, payslips, bank and statutory files.
+    # approval_exempt: their own leave / permission / WFH / missed-punch requests
+    # are approved as soon as they are submitted.
+    attendance_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    payroll_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    approval_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
     department = relationship("Department", foreign_keys=[department_id])
     designation = relationship("Designation")

@@ -85,6 +85,9 @@ class EmployeeStatusUpdate(BaseModel):
 class EmployeeRead(EmployeeBase):
     id: int
     reporting_manager_name: Optional[str] = None
+    attendance_exempt: bool = False
+    payroll_exempt: bool = False
+    approval_exempt: bool = False
 
     model_config = {"from_attributes": True}
 

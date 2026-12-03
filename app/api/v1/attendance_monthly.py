@@ -22,6 +22,7 @@ from app.schemas.attendance_monthly import (
     MonthlySendRequest,
     MonthlySendResult,
 )
+from app.services import audit
 from app.services.attendance import monthly
 from app.services.attendance.coverage import uncovered_dates
 from app.services.leave.calendar import policy_for_location
@@ -152,6 +153,14 @@ def process_month(
     except monthly.MonthlyError as exc:
         db.rollback()
         _raise(exc)
+    single = payload.employee_ids[0] if payload.employee_ids and len(payload.employee_ids) == 1 else None
+    audit.record(db, user, "attendance.month_process", entity_type="attendance_month",
+                 entity_id=f"{summary['month']}:{group.id}", employee_id=single,
+                 summary=(f"Processed attendance for {summary['month']} ({group.code}): "
+                          f"{summary['processed']} employee(s)"),
+                 details={"month": summary["month"], "pay_group": group.code, "processed": summary["processed"],
+                          "created": summary["created"], "removed": summary["removed"],
+                          "employee_ids": payload.employee_ids or None})
     db.commit()
     return MonthlyProcessResult(
         **_result_list(db, group, summary["month"]),
@@ -209,5 +218,12 @@ def send_to_payroll(
     except monthly.MonthlyError as exc:
         db.rollback()
         _raise(exc)
+    group = db.get(PayGroup, payload.pay_group_id)
+    audit.record(db, user, "attendance.send_to_payroll", entity_type="attendance_month",
+                 entity_id=f"{summary['month']}:{payload.pay_group_id}",
+                 summary=(f"Sent attendance for {summary['month']} ({group.code if group else payload.pay_group_id}) "
+                          f"to payroll: {summary['sent']} employee(s), {summary['total_lop']} LOP day(s)"),
+                 details={k: (str(v) if not isinstance(v, (int, str, type(None))) else v)
+                          for k, v in summary.items()})
     db.commit()
     return MonthlySendResult(**summary)

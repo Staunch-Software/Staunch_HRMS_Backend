@@ -16,6 +16,7 @@ from app.schemas.payroll_settings import (
     RoundingSettingsFields,
     RoundingSettingsRead,
 )
+from app.services import audit
 from app.services.payroll_settings import (
     apply_net_rounding,
     ensure_payslip_settings,
@@ -63,9 +64,15 @@ def get_rounding(db: Session = Depends(get_db)):
 @router.put("/rounding", response_model=RoundingSettingsRead)
 def update_rounding(payload: RoundingSettingsFields, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
     row = ensure_rounding_settings(db)
-    for key, value in payload.model_dump().items():
+    values = payload.model_dump()
+    before = audit.snapshot(row, fields=list(values))
+    for key, value in values.items():
         setattr(row, key, value)
     row.updated_by = user.id
+    diff = audit.changes(before, audit.snapshot(row, fields=list(values)))
+    if diff:
+        audit.record(db, user, "settings.rounding", entity_type="rounding_settings",
+                     summary=f"Changed rounding rules: {', '.join(diff)}", details=diff)
     db.commit()
     db.refresh(row)
     return _rounding_read(db, row)
@@ -82,6 +89,9 @@ def apply_net_rounding_to_groups(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
+    audit.record(db, user, "settings.rounding_apply", entity_type="rounding_settings",
+                 summary=f"Applied net rounding {mode} to pay groups",
+                 details={"net_rounding": mode, **{k: v for k, v in result.items() if isinstance(v, (int, str))}})
     db.commit()
     return ApplyNetRoundingResult(net_rounding=mode, **result)
 
@@ -98,9 +108,15 @@ def update_payslip_settings(
     payload: PayslipSettingsFields, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)
 ):
     row = ensure_payslip_settings(db)
-    for key, value in payload.model_dump().items():
+    values = payload.model_dump()
+    before = audit.snapshot(row, fields=list(values))
+    for key, value in values.items():
         setattr(row, key, value)
     row.updated_by = user.id
+    diff = audit.changes(before, audit.snapshot(row, fields=list(values)))
+    if diff:
+        audit.record(db, user, "settings.payslip", entity_type="payslip_settings",
+                     summary=f"Changed payslip settings: {', '.join(diff)}", details=diff)
     db.commit()
     db.refresh(row)
     return _payslip_read(row)
@@ -120,6 +136,8 @@ async def upload_logo(
         raise HTTPException(status_code=400, detail="Upload a PNG, JPEG or GIF image.")
     row = ensure_payslip_settings(db)
     row.logo, row.logo_mime, row.updated_by = data, mime, user.id
+    audit.record(db, user, "settings.payslip_logo", entity_type="payslip_settings",
+                 summary="Uploaded a new payslip logo", details={"mime": mime, "bytes": len(data)})
     db.commit()
     db.refresh(row)
     return _payslip_read(row)
@@ -129,6 +147,8 @@ async def upload_logo(
 def reset_logo(db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
     row = ensure_payslip_settings(db)
     row.logo, row.logo_mime, row.updated_by = None, None, user.id
+    audit.record(db, user, "settings.payslip_logo", entity_type="payslip_settings",
+                 summary="Reset the payslip logo to the default")
     db.commit()
     db.refresh(row)
     return _payslip_read(row)

@@ -67,7 +67,7 @@ def _resolve_employee_scope(db: Session, run: PayrollRun) -> list[Employee]:
             employee.date_of_leaving is not None
             and run.period_start <= employee.date_of_leaving <= run.period_end
         )
-        if employee.status != "Active" and not is_leaver_this_period:
+        if employee.payroll_exempt or (employee.status != "Active" and not is_leaver_this_period):
             continue
 
         if applies_to and (departments or locations):

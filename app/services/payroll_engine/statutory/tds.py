@@ -190,9 +190,24 @@ def get_declaration(db: Session, employee_id: int, financial_year: str) -> Emplo
     )
 
 
+def opening_cutoff(declaration: EmployeeTaxDeclaration | None, period_end: date) -> date | None:
+    """Last day covered by the declaration's opening salary/TDS when it falls
+    in period_end's financial year and before period_end's month, else None."""
+    through = declaration.opening_through if declaration is not None else None
+    if through is None or not financial_year_start(period_end) <= through < period_end.replace(day=1):
+        return None
+    return through
+
+
 def year_to_date(db: Session, employee_id: int, period_end: date, exclude_run_id: int | None = None) -> tuple[Decimal, Decimal]:
     """(gross, TDS) from this employee's included line items in approved/paid
-    runs of the same financial year that ended before period_end's month."""
+    runs of the same financial year that ended before period_end's month,
+    plus the opening salary/TDS paid before this system (runs in the months
+    the opening covers are then left out)."""
+    declaration = get_declaration(db, employee_id, financial_year_for(period_end))
+    cutoff = opening_cutoff(declaration, period_end)
+    opening_gross = _d(declaration.opening_gross) if cutoff else ZERO
+    opening_tds = _d(declaration.opening_tds) if cutoff else ZERO
     query = (
         db.query(PayrollRunLineItem)
         .join(PayrollRun, PayrollRunLineItem.payroll_run_id == PayrollRun.id)
@@ -206,9 +221,11 @@ def year_to_date(db: Session, employee_id: int, period_end: date, exclude_run_id
     )
     if exclude_run_id is not None:
         query = query.filter(PayrollRun.id != exclude_run_id)
+    if cutoff is not None:
+        query = query.filter(PayrollRun.period_end > cutoff)
     items = query.all()
     if not items:
-        return ZERO, ZERO
+        return opening_gross, opening_tds
 
     tds_codes = {TDS_CODE} | {
         code for (code,) in db.query(SalaryComponent.code).filter(SalaryComponent.statutory_type == "TDS").all()
@@ -219,7 +236,7 @@ def year_to_date(db: Session, employee_id: int, period_end: date, exclude_run_id
         for entry in item.computation_breakdown or []:
             if entry.get("component_type") == "Deduction" and entry.get("component_code") in tds_codes:
                 tds += _d(entry.get("resolved_amount"))
-    return gross, tds
+    return gross + opening_gross, tds + opening_tds
 
 
 def compute_monthly_tds(db: Session, employee, period_end: date, current_month_gross, run_id: int | None = None) -> dict:

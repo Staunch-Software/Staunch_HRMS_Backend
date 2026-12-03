@@ -83,6 +83,7 @@ def my_leave_rules(employee: Employee = Depends(get_current_employee), db: Sessi
         permission_manager_name=employee_full_name(permission_manager),
         leave_chain=chain_for(db, "LEAVE"),
         permission_chain=chain_for(db, "PERMISSION"),
+        auto_approved=bool(employee.approval_exempt),
     )
 
 

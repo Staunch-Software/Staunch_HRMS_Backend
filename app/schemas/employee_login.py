@@ -18,6 +18,8 @@ class EmployeeLoginRow(BaseModel):
     login_enabled: Optional[bool] = None
     must_change_password: Optional[bool] = None
     last_login_at: Optional[datetime] = None
+    locked: bool = False
+    locked_until: Optional[datetime] = None
 
 
 class BulkCreateLoginsRequest(BaseModel):

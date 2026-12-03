@@ -135,7 +135,7 @@ def test_wfh_api(client, org):
 
     rules = client.get(f"{API}/me/wfh-rules", headers=bearer(emp)).json()
     assert rules == {"min_notice_days": 1, "has_manager": True, "manager_name": "Meena",
-                     "chain": "MANAGER_HR"}
+                     "chain": "MANAGER_HR", "auto_approved": False}
     preview = client.get(f"{API}/me/wfh-preview", headers=bearer(emp),
                          params={"from": day.isoformat(), "to": day.isoformat(), "half": "SECOND_HALF"}).json()
     assert Decimal(preview["days"]) == Decimal("0.5") and preview["errors"] == []

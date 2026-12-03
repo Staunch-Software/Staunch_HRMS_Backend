@@ -77,7 +77,7 @@ def attendance_overview(db: Session, as_of: date) -> tuple[dict, list[dict]]:
     day = data_day or as_of
     start = day - timedelta(days=TREND_DAYS - 1)
 
-    employees = active_employees(db)
+    employees = active_employees(db, attendance_only=True)
     active_ids = {e.id for e in employees}
     working = _working_ids(db, employees, start, day)
     on_leave = full_day_leave_ids(db, start, day)

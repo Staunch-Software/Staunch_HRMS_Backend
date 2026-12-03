@@ -35,9 +35,15 @@ from app.services.attendance.overrides import (
     revert_override,
     save_override,
 )
-from app.services.leave import notify
 from app.services.leave.calendar import policy_for
-from app.services.leave.workflow import WorkflowError, _is_active, fmt_date, register_approval_hooks, submit_routing
+from app.services.leave.workflow import (
+    WorkflowError,
+    _is_active,
+    finish_submission,
+    fmt_date,
+    register_approval_hooks,
+    submit_routing,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +153,7 @@ def apply_regularization(
     )
     db.add(request)
     db.flush()
-    notify.submitted(db, request, user)
+    finish_submission(db, request, user)
     return request
 
 
@@ -168,6 +174,7 @@ def rules(db: Session, employee: Employee, today: Optional[date] = None) -> dict
         "has_manager": manager is not None,
         "manager_name": employee_full_name(manager),
         "chain": chain_for(db, REQUEST_REGULARIZATION),
+        "auto_approved": bool(employee.approval_exempt),
     }
 
 

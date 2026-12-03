@@ -18,7 +18,9 @@ from app.schemas.payroll_run import (
     PayrollRunLineItemRead,
     PayrollRunRead,
 )
+from app.services import advances, audit
 from app.services.approval_settings import maker_checker_enabled
+from app.services.email import payslips as payslip_emails
 from app.services.payroll_engine.engine import calculate_payroll_run
 
 router = APIRouter(tags=["payroll-runs"], dependencies=[Depends(get_current_user)])
@@ -26,8 +28,20 @@ logger = logging.getLogger(__name__)
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 
 
+def run_label(db: Session, run: PayrollRun) -> str:
+    group = db.get(PayGroup, run.pay_group_id) if run.pay_group_id else None
+    period = run.period_start.strftime("%b %Y") if run.period_start else "?"
+    return f"payroll run #{run.id} ({period}{', ' + group.code if group else ''})"
+
+
+def audit_run(db: Session, user, action: str, run: PayrollRun, text: str, **details) -> None:
+    audit.record(db, user, f"payroll_run.{action}", entity_type="payroll_run", entity_id=run.id,
+                 summary=text, details={"status": run.status, **details})
+
+
 @router.post("/payroll-runs", response_model=PayrollRunRead, status_code=status.HTTP_201_CREATED)
-def create_payroll_run(payload: PayrollRunCreate, db: Session = Depends(get_db)):
+def create_payroll_run(payload: PayrollRunCreate, db: Session = Depends(get_db),
+                       user: AdminUser = Depends(get_current_user)):
     if not db.get(PaySchedule, payload.pay_schedule_id):
         raise HTTPException(status_code=404, detail="Pay schedule not found")
     if payload.pay_group_id is not None:
@@ -38,6 +52,9 @@ def create_payroll_run(payload: PayrollRunCreate, db: Session = Depends(get_db))
             raise HTTPException(status_code=400, detail=f"Pay group {group.code} is inactive")
     run = PayrollRun(status="Draft", source="InAppCalculation", **payload.model_dump())
     db.add(run)
+    db.flush()
+    audit_run(db, user, "create", run, f"Created {run_label(db, run)}",
+              period_start=run.period_start.isoformat(), period_end=run.period_end.isoformat())
     db.commit()
     db.refresh(run)
     return run
@@ -98,6 +115,11 @@ def calculate_run(run_id: int, db: Session = Depends(get_db), user: AdminUser = 
     run.calculated_by = user.username
     run.submitted_by = None
     run.submitted_at = None
+    audit_run(db, user, "calculate", run,
+              f"Calculated {run_label(db, run)}: {run.employee_count or 0} employee(s), net {run.total_net or 0}"
+              if run.status != "Failed" else f"Calculation of {run_label(db, run)} failed",
+              employee_count=run.employee_count, total_net=str(run.total_net) if run.total_net is not None else None,
+              error=run.error_message if run.status == "Failed" else None)
     db.commit()
     db.refresh(run)
     return run
@@ -115,6 +137,7 @@ def submit_run(run_id: int, db: Session = Depends(get_db), user: AdminUser = Dep
     run.status = "PendingApproval"
     run.submitted_by = user.username
     run.submitted_at = datetime.now(timezone.utc)
+    audit_run(db, user, "submit", run, f"Submitted {run_label(db, run)} for approval")
     db.commit()
     db.refresh(run)
     return run
@@ -148,19 +171,25 @@ def approve_run(run_id: int, payload: PayrollRunApprove, db: Session = Depends(g
     run.status = "Approved"
     run.approved_at = datetime.now(timezone.utc)
     run.approved_by = approver
+    advances.finalize_run_recoveries(db, run)
+    audit_run(db, user, "approve", run, f"Approved {run_label(db, run)}", approved_by=approver)
+    payslip_emails.on_run_status_changed(db, run, user.id)
     db.commit()
     db.refresh(run)
     return run
 
 
 @router.post("/payroll-runs/{run_id}/cancel", response_model=PayrollRunRead)
-def cancel_run(run_id: int, db: Session = Depends(get_db)):
+def cancel_run(run_id: int, db: Session = Depends(get_db), user: AdminUser = Depends(get_current_user)):
     run = db.get(PayrollRun, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Payroll run not found")
     if run.status in ("Paid", "Cancelled"):
         raise HTTPException(status_code=400, detail=f"Cannot cancel a run in status '{run.status}'.")
+    previous = run.status
     run.status = "Cancelled"
+    advances.clear_run_recoveries(db, run.id)
+    audit_run(db, user, "cancel", run, f"Cancelled {run_label(db, run)}", previous_status=previous)
     db.commit()
     db.refresh(run)
     return run
@@ -188,7 +217,9 @@ def delete_run(run_id: int, user: AdminUser = Depends(get_current_user), db: Ses
             synchronize_session=False)
         db.delete(batch)
     db.query(PayrollRunLineItem).filter(PayrollRunLineItem.payroll_run_id == run.id).delete(synchronize_session=False)
-    summary = {"deleted": run.id, "status": run.status, "bank_files_removed": len(batches)}
+    advances.clear_run_recoveries(db, run.id)
+    summary ={"deleted": run.id, "status": run.status, "bank_files_removed": len(batches)}
+    audit_run(db, user, "delete", run, f"Deleted {run_label(db, run)}", bank_files_removed=len(batches))
     db.delete(run)
     db.commit()
     for rel in files:

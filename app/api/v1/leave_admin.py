@@ -21,6 +21,7 @@ from app.models.leave import (
 from app.models.user import AdminUser
 from app.models.wfh import WfhRequest
 from app.models.regularization import AttendanceRegularization
+from app.services import audit
 from app.schemas.leave import (
     ActionComment,
     BalanceAdjustRequest,
@@ -73,39 +74,64 @@ def _statuses(value: Optional[str]) -> Optional[list[str]]:
 
 # --- leave types ---------------------------------------------------------
 
+CREDIT_STAT_KEYS = ("year", "month", "months", "employees", "credit_entries", "days_credited", "lapse_entries",
+                    "days_lapsed", "carry_forward_entries", "days_carried_forward")
+
+
+def credit_details(stats) -> dict:
+    data = stats if isinstance(stats, dict) else getattr(stats, "__dict__", {})
+    return {k: (v if isinstance(v, (int, list, type(None))) else str(v)) for k, v in data.items()
+            if k in CREDIT_STAT_KEYS}
+
+
+def _credit_text(stats) -> str:
+    d = credit_details(stats)
+    return (f"{d.get('credit_entries', 0)} credit(s), {d.get('days_credited', 0)} day(s) for "
+            f"{d.get('employees', 0)} employee(s)")
+
+
 @router.get("/leave-types", response_model=list[LeaveTypeRead])
 def list_leave_types(db: Session = Depends(get_db)):
     return db.query(LeaveType).order_by(LeaveType.sort_order, LeaveType.id).all()
 
 
 @router.post("/leave-types", response_model=LeaveTypeRead, status_code=status.HTTP_201_CREATED)
-def create_leave_type(payload: LeaveTypeCreate, db: Session = Depends(get_db)):
+def create_leave_type(payload: LeaveTypeCreate, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
     if db.query(LeaveType).filter(LeaveType.code == payload.code).first():
         raise HTTPException(status_code=409, detail=f"Leave type code {payload.code} already exists.")
     leave_type = LeaveType(**payload.model_dump())
     db.add(leave_type)
+    db.flush()
+    audit.record(db, user, "leave_type.create", entity_type="leave_type", entity_id=leave_type.id,
+                 summary=f"Created leave type {leave_type.name} ({leave_type.code})")
     db.commit()
     db.refresh(leave_type)
     return leave_type
 
 
 @router.put("/leave-types/{leave_type_id}", response_model=LeaveTypeRead)
-def update_leave_type(leave_type_id: int, payload: LeaveTypeUpdate, db: Session = Depends(get_db)):
+def update_leave_type(leave_type_id: int, payload: LeaveTypeUpdate, db: Session = Depends(get_db),
+                      user: AdminUser = Depends(require_hr)):
     leave_type = db.get(LeaveType, leave_type_id)
     if leave_type is None:
         raise HTTPException(status_code=404, detail="Leave type not found.")
     clash = db.query(LeaveType).filter(LeaveType.code == payload.code, LeaveType.id != leave_type_id).first()
     if clash:
         raise HTTPException(status_code=409, detail=f"Leave type code {payload.code} already exists.")
+    before = audit.snapshot(leave_type, exclude=("id", "created_at", "updated_at"))
     for field, value in payload.model_dump().items():
         setattr(leave_type, field, value)
+    diff = audit.changes(before, audit.snapshot(leave_type, exclude=("id", "created_at", "updated_at")))
+    if diff:
+        audit.record(db, user, "leave_type.update", entity_type="leave_type", entity_id=leave_type.id,
+                     summary=f"Updated leave type {leave_type.name}: {', '.join(diff)}", details=diff)
     db.commit()
     db.refresh(leave_type)
     return leave_type
 
 
 @router.delete("/leave-types/{leave_type_id}")
-def delete_leave_type(leave_type_id: int, db: Session = Depends(get_db)):
+def delete_leave_type(leave_type_id: int, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
     leave_type = db.get(LeaveType, leave_type_id)
     if leave_type is None:
         raise HTTPException(status_code=404, detail="Leave type not found.")
@@ -117,6 +143,8 @@ def delete_leave_type(leave_type_id: int, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=409, detail="This leave type has applications or balance entries; deactivate it instead."
         )
+    audit.record(db, user, "leave_type.delete", entity_type="leave_type", entity_id=leave_type.id,
+                 summary=f"Deleted leave type {leave_type.name} ({leave_type.code})")
     db.delete(leave_type)
     db.commit()
     return {"success": True}
@@ -431,6 +459,14 @@ def adjust_balance(payload: BalanceAdjustRequest, db: Session = Depends(get_db),
     year = payload.year or balance_service.leave_year_for(db, date.today())
     balance_service.adjust(db, employee.id, leave_type.id, year, payload.days, payload.note.strip(),
                            created_by=user.id, entry_type=payload.entry_type)
+    days = format(payload.days.normalize(), "f")
+    kind = "carry forward" if payload.entry_type == "CARRY_FORWARD" else "adjustment"
+    audit.record(db, user, "leave_balance.adjust", entity_type="leave_balance", entity_id=employee.id,
+                 employee_id=employee.id,
+                 summary=(f"{leave_type.name} {kind} of {'+' if payload.days > 0 else ''}{days} day(s) for "
+                          f"{employee.first_name} ({employee.employee_code}), {year}"),
+                 details={"leave_type": leave_type.code, "year": year, "days": days, "entry_type": payload.entry_type,
+                          "note": payload.note.strip()})
     db.commit()
     return employee_balances(db, [employee], _paid_types(db), year)[0]
 
@@ -440,6 +476,9 @@ def credit_run(payload: CreditRunRequest, db: Session = Depends(get_db), user: A
     result = balance_service.credit_year(
         db, payload.year, leave_type_ids=payload.leave_type_ids, as_of=payload.as_of, created_by=user.id
     )
+    audit.record(db, user, "leave_credit.year", entity_type="leave_credit", entity_id=payload.year,
+                 summary=f"Ran the {payload.year} yearly leave credit: {_credit_text(result)}",
+                 details=credit_details(result))
     db.commit()
     return result
 
@@ -453,6 +492,10 @@ def credit_month_run(payload: CreditMonthRequest, db: Session = Depends(get_db),
         result = balance_service.credit_month(db, payload.year, payload.month, created_by=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.record(db, user, "leave_credit.month", entity_type="leave_credit",
+                 entity_id=f"{payload.year}-{payload.month:02d}",
+                 summary=f"Ran the monthly leave credit for {payload.year}-{payload.month:02d}: {_credit_text(result)}",
+                 details=credit_details(result))
     db.commit()
     return result
 
@@ -465,5 +508,7 @@ def credit_catch_up_run(payload: Optional[CreditCatchUpRequest] = None, db: Sess
         result = balance_service.credit_catch_up(db, payload.year if payload else None, created_by=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.record(db, user, "leave_credit.catch_up", entity_type="leave_credit",
+                 summary=f"Ran the leave credit catch-up: {_credit_text(result)}", details=credit_details(result))
     db.commit()
     return result

@@ -20,9 +20,11 @@ from app.models.company_bank_config import CompanyBankConfig
 from app.models.disbursement import DisbursementBatch
 from app.models.employee import EmployeeBankAccount
 from app.models.payroll_run import PayrollRun, PayrollRunLineItem
+from app.models.user import AdminUser
 from app.schemas.company_bank_config import CompanyBankConfigRead, CompanyBankConfigUpdate
 from app.schemas.disbursement import DisbursementBatchCreate, DisbursementBatchRead, DisbursementDataRow
 from app.services.bank_file.generate import GENERATED_FILES_DIR, generate_bank_file, read_generated_file
+from app.services import audit
 from app.services.bank_file.registry import get_media_type
 
 router = APIRouter(tags=["disbursement"], dependencies=[Depends(get_current_user)])
@@ -64,7 +66,8 @@ def _batch_to_read(batch: DisbursementBatch) -> dict:
     response_model=DisbursementBatchRead,
     status_code=status.HTTP_201_CREATED,
 )
-def create_disbursement_batch(run_id: int, payload: DisbursementBatchCreate, db: Session = Depends(get_db)):
+def create_disbursement_batch(run_id: int, payload: DisbursementBatchCreate, db: Session = Depends(get_db),
+                              user: AdminUser = Depends(get_current_user)):
     run = _get_run_or_404(db, run_id)
     try:
         result = generate_bank_file(db, run, format_key=payload.format_key)
@@ -81,7 +84,14 @@ def create_disbursement_batch(run_id: int, payload: DisbursementBatchCreate, db:
             },
         )
 
-    return _batch_to_read(result.batch)
+    batch = result.batch
+    audit.record(db, user, "bank_file.generate", entity_type="disbursement_batch", entity_id=batch.id,
+                 summary=(f"Generated bank file {batch.file_name} for payroll run #{run.id}: "
+                          f"{batch.total_employee_count} employee(s), {batch.total_amount}"),
+                 details={"payroll_run_id": run.id, "format": batch.format_key, "version": batch.version,
+                          "total_amount": str(batch.total_amount), "employees": batch.total_employee_count})
+    db.commit()
+    return _batch_to_read(batch)
 
 
 @router.get("/payroll-runs/{run_id}/disbursement-batches", response_model=list[DisbursementBatchRead])
@@ -175,19 +185,26 @@ def get_company_bank_config(db: Session = Depends(get_db)):
 
 
 @router.put("/company-bank-config", response_model=CompanyBankConfigRead)
-def upsert_company_bank_config(payload: CompanyBankConfigUpdate, db: Session = Depends(get_db)):
+def upsert_company_bank_config(payload: CompanyBankConfigUpdate, db: Session = Depends(get_db),
+                               user: AdminUser = Depends(get_current_user)):
     config = (
         db.query(CompanyBankConfig)
         .filter(CompanyBankConfig.is_active.is_(True))
         .order_by(CompanyBankConfig.id.desc())
         .first()
     )
+    exclude = ("id", "created_at", "updated_at")
+    before = audit.snapshot(config, exclude=exclude) if config else {}
     if config:
         for field_name, value in payload.model_dump().items():
             setattr(config, field_name, value)
     else:
         config = CompanyBankConfig(**payload.model_dump())
         db.add(config)
+    diff = audit.changes(before, audit.snapshot(config, exclude=exclude))
+    if diff:
+        audit.record(db, user, "settings.company_bank", entity_type="company_bank_config",
+                     summary=f"Updated the company bank details: {', '.join(diff)}", details=diff)
     db.commit()
     db.refresh(config)
     return config

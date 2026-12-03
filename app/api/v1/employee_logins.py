@@ -7,7 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.security import generate_temporary_password, hash_password, require_hr
+from app.core.security import (
+    clear_lock,
+    generate_temporary_password,
+    hash_password,
+    is_locked,
+    require_hr,
+    revoke_sessions,
+)
 from app.models.employee import Employee
 from app.models.user import ROLE_EMPLOYEE, AdminUser
 from app.schemas.employee_login import (
@@ -17,6 +24,7 @@ from app.schemas.employee_login import (
     SkippedLogin,
     TemporaryCredential,
 )
+from app.services import audit
 from app.services.leave import workflow
 from app.services.reporting import employee_full_name
 
@@ -44,6 +52,8 @@ def _row(employee: Employee, user: Optional[AdminUser]) -> EmployeeLoginRow:
         login_enabled=user.is_active if user else None,
         must_change_password=user.must_change_password if user else None,
         last_login_at=user.last_login_at if user else None,
+        locked=bool(user) and is_locked(user),
+        locked_until=user.locked_until if user is not None and is_locked(user) else None,
     )
 
 
@@ -78,7 +88,9 @@ def list_employee_logins(include_inactive: bool = False, db: Session = Depends(g
 
 
 @router.post("/bulk-create", response_model=BulkCreateLoginsResponse)
-def bulk_create_logins(payload: BulkCreateLoginsRequest, db: Session = Depends(get_db)):
+def bulk_create_logins(
+    payload: BulkCreateLoginsRequest, db: Session = Depends(get_db), current_user: AdminUser = Depends(require_hr)
+):
     missing: list[int] = []
     if payload.all_active:
         employees = db.query(Employee).filter(Employee.status == "Active").order_by(Employee.employee_code).all()
@@ -137,16 +149,26 @@ def bulk_create_logins(payload: BulkCreateLoginsRequest, db: Session = Depends(g
     db.flush()
     for credential in created:
         workflow.reroute_for_manager(db, credential.employee_id)
+        audit.record(db, current_user, "employee_login.create", entity_type="user", entity_id=credential.username,
+                     employee_id=credential.employee_id,
+                     summary=f"Created login {credential.username} for {credential.name or credential.employee_code}")
     db.commit()
     return BulkCreateLoginsResponse(created=created, skipped=skipped)
 
 
 @router.post("/{employee_id}/reset-password", response_model=TemporaryCredential)
-def reset_employee_password(employee_id: int, db: Session = Depends(get_db)):
+def reset_employee_password(
+    employee_id: int, db: Session = Depends(get_db), current_user: AdminUser = Depends(require_hr)
+):
     employee, user = _get_employee_and_login(db, employee_id)
     password = generate_temporary_password()
     user.hashed_password = hash_password(password)
     user.must_change_password = True
+    clear_lock(user)
+    revoke_sessions(user)
+    audit.record(db, current_user, "employee_login.reset_password", entity_type="user", entity_id=user.id,
+                 employee_id=employee.id,
+                 summary=f"Reset the password of {user.username} ({employee_full_name(employee)})")
     db.commit()
     return TemporaryCredential(
         employee_id=employee.id, employee_code=employee.employee_code,
@@ -162,15 +184,36 @@ def disable_employee_login(
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot disable your own login.")
     user.is_active = False
+    revoke_sessions(user)
+    audit.record(db, current_user, "employee_login.disable", entity_type="user", entity_id=user.id,
+                 employee_id=employee.id, summary=f"Disabled login {user.username} ({employee_full_name(employee)})")
     db.commit()
     return _row(employee, user)
 
 
 @router.post("/{employee_id}/enable", response_model=EmployeeLoginRow)
-def enable_employee_login(employee_id: int, db: Session = Depends(get_db)):
+def enable_employee_login(
+    employee_id: int, db: Session = Depends(get_db), current_user: AdminUser = Depends(require_hr)
+):
     employee, user = _get_employee_and_login(db, employee_id)
     user.is_active = True
     db.flush()
     workflow.reroute_for_manager(db, employee.id)
+    audit.record(db, current_user, "employee_login.enable", entity_type="user", entity_id=user.id,
+                 employee_id=employee.id, summary=f"Enabled login {user.username} ({employee_full_name(employee)})")
+    db.commit()
+    return _row(employee, user)
+
+
+@router.post("/{employee_id}/unlock", response_model=EmployeeLoginRow)
+def unlock_employee_login(
+    employee_id: int, db: Session = Depends(get_db), current_user: AdminUser = Depends(require_hr)
+):
+    employee, user = _get_employee_and_login(db, employee_id)
+    was_locked = is_locked(user)
+    clear_lock(user)
+    if was_locked:
+        audit.record(db, current_user, "employee_login.unlock", entity_type="user", entity_id=user.id,
+                     employee_id=employee.id, summary=f"Unlocked login {user.username} ({employee_full_name(employee)})")
     db.commit()
     return _row(employee, user)

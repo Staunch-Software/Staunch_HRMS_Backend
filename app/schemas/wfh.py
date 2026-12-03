@@ -42,3 +42,4 @@ class WfhRules(BaseModel):
     has_manager: bool
     manager_name: Optional[str] = None
     chain: str = "MANAGER_HR"
+    auto_approved: bool = False

@@ -44,6 +44,7 @@ from app.models.mobile_attendance import (
 )
 from app.models.payroll_run import PayrollRun, PayrollRunLineItem
 from app.models.variable_pay import VariablePayInput
+from app.services.attendance import punch_notify
 from app.services.attendance.sync import IN, OUT, recompute_daily
 from app.services.employee_code import normalize_employee_code
 from app.services.reporting import employee_full_name
@@ -430,6 +431,8 @@ def submit_punches(db: Session, employee: Employee, device: Optional[MobileDevic
         db.flush()
         if punch.status == PUNCH_ACCEPTED:
             insert_attendance_punch(db, punch, employee)
+        elif punch.status == PUNCH_FLAGGED:
+            punch_notify.flagged(db, punch, employee)
         results.append(SubmitResult(punch, False))
     if device is not None:
         device.last_seen_at = now
@@ -445,6 +448,7 @@ def approve(db: Session, punch: MobilePunch, reviewer: str, note: Optional[str])
     punch.review_action = "APPROVED"
     punch.reviewed_by, punch.reviewed_at, punch.review_note = reviewer, datetime.now(timezone.utc), note
     insert_attendance_punch(db, punch, employee)
+    punch_notify.decided(db, punch, True, note)
     db.commit()
     return punch
 
@@ -458,6 +462,7 @@ def reject(db: Session, punch: MobilePunch, reviewer: str, note: Optional[str]) 
     punch.status = PUNCH_REJECTED
     punch.review_action = "REJECTED"
     punch.reviewed_by, punch.reviewed_at, punch.review_note = reviewer, datetime.now(timezone.utc), note
+    punch_notify.decided(db, punch, False, note)
     db.commit()
     return punch
 

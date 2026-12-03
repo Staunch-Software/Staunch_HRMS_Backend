@@ -8,11 +8,14 @@ from app.core.security import get_current_user
 from app.models.employee import Employee
 from app.models.salary_component import SalaryComponent
 from app.models.salary_structure import EmployeeSalaryStructureAssignment
+from app.models.user import AdminUser
 from app.schemas.salary_structure import (
     SalaryStructureAssignmentCreate,
     SalaryStructureAssignmentRead,
     SalaryStructureAssignmentResolved,
 )
+from app.services import audit
+from app.services.reporting import employee_full_name
 from app.services.salary_structure_resolver import resolve_salary_structure
 
 router = APIRouter(tags=["salary-structure"], dependencies=[Depends(get_current_user)])
@@ -53,7 +56,8 @@ def get_employee_salary_structure(employee_id: int, as_of: date | None = None, d
     status_code=status.HTTP_201_CREATED,
 )
 def assign_salary_component(
-    employee_id: int, payload: SalaryStructureAssignmentCreate, db: Session = Depends(get_db)
+    employee_id: int, payload: SalaryStructureAssignmentCreate, db: Session = Depends(get_db),
+    current_user: AdminUser = Depends(get_current_user),
 ):
     employee = db.get(Employee, employee_id)
     if not employee:
@@ -85,6 +89,16 @@ def assign_salary_component(
         effective_to=None,
     )
     db.add(new_row)
+    db.flush()
+    old_value = audit.snapshot(existing_open, fields=("value_override",)).get("value_override")
+    new_value = audit.snapshot(new_row, fields=("value_override",)).get("value_override")
+    audit.record(db, current_user, "salary_structure.assign", entity_type="salary_structure", entity_id=new_row.id,
+                 employee_id=employee_id,
+                 summary=(f"Set {component.code} for {employee_full_name(employee) or employee.employee_code} to "
+                          f"{new_value if new_value is not None else 'component default'} "
+                          f"from {payload.effective_from:%d %b %Y}"),
+                 details={"component": component.code, "value_override": {"from": old_value, "to": new_value},
+                          "effective_from": payload.effective_from.isoformat()})
     db.commit()
     db.refresh(new_row)
     return new_row
@@ -94,7 +108,9 @@ def assign_salary_component(
     "/salary-structure-assignments/{assignment_id}/end",
     response_model=SalaryStructureAssignmentRead,
 )
-def end_salary_structure_assignment(assignment_id: int, db: Session = Depends(get_db)):
+def end_salary_structure_assignment(
+    assignment_id: int, db: Session = Depends(get_db), current_user: AdminUser = Depends(get_current_user)
+):
     """Ends an assignment as-of today, preserving history — never a hard
     delete, so past payroll runs stay reproducible against this row."""
     row = db.get(EmployeeSalaryStructureAssignment, assignment_id)
@@ -102,6 +118,10 @@ def end_salary_structure_assignment(assignment_id: int, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Salary structure assignment not found")
     if row.effective_to is None or row.effective_to > date.today():
         row.effective_to = date.today()
+        component = db.get(SalaryComponent, row.salary_component_id)
+        audit.record(db, current_user, "salary_structure.end", entity_type="salary_structure", entity_id=row.id,
+                     employee_id=row.employee_id,
+                     summary=f"Ended {component.code if component else 'component'} assignment as of today")
     db.commit()
     db.refresh(row)
     return row

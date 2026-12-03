@@ -37,6 +37,7 @@ from app.schemas.mobile_attendance import (
     OfficeLocationRead,
     ReviewRequest,
 )
+from app.services import audit
 from app.services.attendance import mobile
 from app.services.reporting import employee_full_name
 
@@ -56,9 +57,24 @@ def _office_read(office: OfficeLocation) -> OfficeLocationRead:
 def _apply_office(db: Session, office: OfficeLocation, payload: OfficeLocationFields, user: AdminUser) -> None:
     if payload.work_location_id is not None and db.get(WorkLocation, payload.work_location_id) is None:
         raise HTTPException(status_code=400, detail="Work location not found")
-    for field, value in payload.model_dump().items():
+    values = payload.model_dump()
+    before = audit.snapshot(office, fields=list(values)) if office.id is not None else {}
+    for field, value in values.items():
         setattr(office, field, value)
     office.updated_by = user.username
+    diff = audit.changes(before, audit.snapshot(office, fields=list(values)))
+    if diff:
+        audit.record(db, user, "office_location.update" if before else "office_location.create",
+                     entity_type="office_location", entity_id=office.id, details=diff,
+                     summary=(f"Changed office location {office.name}: {', '.join(diff)}" if before
+                              else f"Added office location {office.name}"))
+
+
+def _punch_label(punch: MobilePunch) -> str:
+    employee = punch.employee
+    who = f"{employee_full_name(employee) or employee.employee_code} ({employee.employee_code})" if employee else "?"
+    when = punch.punch_time.strftime("%d %b %Y %H:%M") if punch.punch_time else ""
+    return f"{punch.punch_type} punch of {who} at {when}"
 
 
 @router.get("/office-locations", response_model=list[OfficeLocationRead])
@@ -96,8 +112,10 @@ def update_office_location(office_id: int, payload: OfficeLocationFields, user: 
 
 
 @router.delete("/office-locations/{office_id}")
-def delete_office_location(office_id: int, db: Session = Depends(get_db)):
+def delete_office_location(office_id: int, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
     office = _get_office(db, office_id)
+    audit.record(db, user, "office_location.delete", entity_type="office_location", entity_id=office.id,
+                 summary=f"Deleted office location {office.name}")
     db.query(MobilePunch).filter(MobilePunch.office_location_id == office_id).update(
         {MobilePunch.office_location_id: None})
     db.delete(office)
@@ -154,9 +172,15 @@ def read_mobile_settings(db: Session = Depends(get_db)):
 def update_mobile_settings(payload: MobileSettingsFields, user: AdminUser = Depends(require_hr),
                            db: Session = Depends(get_db)):
     row = mobile.get_settings(db)
-    for field, value in payload.model_dump().items():
+    values = payload.model_dump()
+    before = audit.snapshot(row, fields=list(values))
+    for field, value in values.items():
         setattr(row, field, value)
     row.updated_by = user.username
+    diff = audit.changes(before, audit.snapshot(row, fields=list(values)))
+    if diff:
+        audit.record(db, user, "settings.mobile_attendance", entity_type="mobile_attendance_settings",
+                     summary=f"Changed mobile attendance settings: {', '.join(diff)}", details=diff)
     db.commit()
     db.refresh(row)
     return row
@@ -209,6 +233,10 @@ def approve_mobile_punch(punch_id: int, payload: ReviewRequest, user: AdminUser 
     except mobile.MobileError as exc:
         db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    audit.record(db, user, "mobile_punch.approve", entity_type="mobile_punch", entity_id=punch.id,
+                 employee_id=punch.employee_id, summary=f"Approved {_punch_label(punch)}",
+                 details={"note": payload.note} if payload.note else None)
+    db.commit()
     return punch_read(punch)
 
 
@@ -220,6 +248,10 @@ def reject_mobile_punch(punch_id: int, payload: ReviewRequest, user: AdminUser =
     except mobile.MobileError as exc:
         db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    audit.record(db, user, "mobile_punch.reject", entity_type="mobile_punch", entity_id=punch.id,
+                 employee_id=punch.employee_id, summary=f"Rejected {_punch_label(punch)}",
+                 details={"note": payload.note} if payload.note else None)
+    db.commit()
     return punch_read(punch)
 
 
@@ -246,8 +278,14 @@ def list_mobile_devices(employee_id: Optional[int] = None, active_only: bool = T
 
 @router.post("/mobile-devices/{employee_id}/reset", response_model=Optional[MobileDeviceRead])
 def reset_mobile_device(employee_id: int, user: AdminUser = Depends(require_hr), db: Session = Depends(get_db)):
-    if db.get(Employee, employee_id) is None:
+    employee = db.get(Employee, employee_id)
+    if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
     device = mobile.revoke_device(db, employee_id, user.username)
+    if device is not None:
+        audit.record(db, user, "mobile_device.reset", entity_type="mobile_device", entity_id=device.id,
+                     employee_id=employee_id,
+                     summary=(f"Reset the attendance phone of {employee_full_name(employee) or employee.employee_code}"
+                              f" ({device.model or 'unknown model'})"))
     db.commit()
     return _device_read(device) if device else None

@@ -331,6 +331,8 @@ class LeaveRules(BaseModel):
     permission_manager_name: Optional[str] = None
     leave_chain: str = "MANAGER_HR"
     permission_chain: str = "MANAGER_HR"
+    # The employee is exempt from approvals: requests are approved on submit.
+    auto_approved: bool = False
 
 
 class ApprovalsInbox(BaseModel):

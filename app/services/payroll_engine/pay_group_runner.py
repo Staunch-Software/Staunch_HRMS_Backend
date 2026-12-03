@@ -14,6 +14,7 @@ from app.models.employee import Employee
 from app.models.pay_group import EmployeePayProfile, PayGroup
 from app.models.payroll_run import PayrollRun, PayrollRunLineItem
 from app.models.variable_pay import VariablePayInput
+from app.services import advances
 from app.services.payroll_engine.pay_groups import (
     PayGroupCalculationError,
     PayGroupParamsError,
@@ -22,6 +23,7 @@ from app.services.payroll_engine.pay_groups import (
     get_strategy,
     group_config,
 )
+from app.services.payroll_engine.formula.calculator import NO_INPUT_WARNING
 from app.services.payroll_engine.pay_groups.formula_strategy import FORMULA
 from app.services.payroll_engine.statutory import tds as tds_calc
 
@@ -42,6 +44,8 @@ def resolve_pay_profile(db: Session, employee_id: int, as_of: date) -> EmployeeP
 
 
 def _in_payable_status(employee: Employee, run: PayrollRun) -> bool:
+    if employee.payroll_exempt:
+        return False
     is_leaver_this_period = (
         employee.date_of_leaving is not None
         and run.period_start <= employee.date_of_leaving <= run.period_end
@@ -118,6 +122,7 @@ def calculate_pay_group_line_items(db: Session, run: PayrollRun) -> list[Payroll
     if group.calc_model == FORMULA:
         header["definition_version"] = group.definition_version
 
+    advances.clear_run_recoveries(db, run.id)
     items = []
     for employee, profile in resolve_pay_group_scope(db, run):
         snapshot = {**_employee_snapshot(db, employee), "pay_group_code": group.code}
@@ -133,8 +138,12 @@ def calculate_pay_group_line_items(db: Session, run: PayrollRun) -> list[Payroll
         try:
             inputs = PayInputs.from_variable_input(vi, days_in_month)
             result = strategy.calculate(profile, employee, inputs, config)
+            if vi is None and employee.attendance_exempt:
+                # Full pay is expected for someone exempt from attendance.
+                result.warnings[:] = [w for w in result.warnings if w != NO_INPUT_WARNING]
             if tds_enabled is None or tds_enabled:
                 apply_tds(db, run, employee, result, net_rounding)
+            advances.apply_to_result(db, run, employee, result, net_rounding)
         except PayGroupCalculationError as exc:
             items.append(PayrollRunLineItem(
                 payroll_run_id=run.id, employee_id=employee.id, employee_snapshot=snapshot,

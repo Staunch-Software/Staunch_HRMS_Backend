@@ -34,6 +34,8 @@ from app.services.leave.workflow import (
     _manager_id,
     _not_self,
     _now,
+    audit_request,
+    finish_submission,
     fmt_date,
     submit_routing,
 )
@@ -144,7 +146,7 @@ def apply_wfh(
     )
     db.add(request)
     db.flush()
-    notify.submitted(db, request, user)
+    finish_submission(db, request, user)
     return request
 
 
@@ -175,6 +177,7 @@ def record_wfh_on_behalf(
     )
     db.add(request)
     db.flush()
+    audit_request(db, request, hr_user, "record", comment, warnings=warnings or None)
     notify.recorded(db, request, hr_user)
     return request, warnings
 

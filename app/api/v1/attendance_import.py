@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.security import get_current_user
 from app.models.user import AdminUser
+from app.services import audit
 from app.services.attendance import imports
 from app.services.attendance.import_templates import build_template
 from app.services.attendance.imports import AttendanceImportError
@@ -84,5 +85,12 @@ def commit_import(kind: str, payload: AttendanceImportCommitRequest, db: Session
         result = imports.commit(db, kind, payload.batch_id, batch.meta, batch.raw_rows, decisions, user.username)
     except AttendanceImportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    audit.record(db, user, "attendance.upload_commit", entity_type="attendance_upload", entity_id=payload.batch_id,
+                 summary=(f"Uploaded {kind} attendance for {result.get('month')}: {result.get('committed_rows', 0)} "
+                          f"row(s) applied, {len(result.get('skipped') or [])} skipped"),
+                 details={"kind": kind, "month": result.get("month"), "file": (batch.meta or {}).get("filename"),
+                          "committed_rows": result.get("committed_rows"),
+                          "skipped": len(result.get("skipped") or [])})
+    db.commit()
     batch_store.delete(payload.batch_id)
     return {"batch_id": payload.batch_id, **result}

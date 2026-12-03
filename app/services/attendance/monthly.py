@@ -955,7 +955,8 @@ def _active_in_month(employee: Employee, first: date, last: date) -> bool:
 
 def group_scope(db: Session, group: PayGroup, first: date, last: date) -> list[Employee]:
     """Employees whose latest pay profile overlapping the month is in `group`
-    and who were employed during the month."""
+    and who were employed during the month, except those exempt from
+    attendance."""
     profiles = (
         db.query(EmployeePayProfile)
         .filter(
@@ -971,7 +972,7 @@ def group_scope(db: Session, group: PayGroup, first: date, last: date) -> list[E
     if not ids:
         return []
     employees = db.query(Employee).filter(Employee.id.in_(ids)).order_by(Employee.employee_code).all()
-    return [e for e in employees if _active_in_month(e, first, last)]
+    return [e for e in employees if not e.attendance_exempt and _active_in_month(e, first, last)]
 
 
 def processable_group(db: Session, pay_group_id: int) -> PayGroup:

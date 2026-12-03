@@ -35,20 +35,119 @@ def create_access_token(
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_access_token(token: str) -> str:
-    credentials_exception = HTTPException(
+def _credentials_exception() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def decode_token_claims(token: str) -> dict:
     try:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
-        return username
     except JWTError:
-        raise credentials_exception
+        raise _credentials_exception()
+    if payload.get("sub") is None:
+        raise _credentials_exception()
+    return payload
+
+
+def decode_access_token(token: str) -> str:
+    return decode_token_claims(token)["sub"]
+
+
+def issue_token(user: AdminUser) -> str:
+    return create_access_token(subject=user.username,
+                               extra_claims={"role": user.role, "tv": user.token_version or 0})
+
+
+def revoke_sessions(user: AdminUser) -> None:
+    """Every token issued before this stops working at its next request."""
+    user.token_version = (user.token_version or 0) + 1
+
+
+# --- lockout -----------------------------------------------------------------
+
+MAX_FAILED_LOGINS = 5
+LOCKOUT_MINUTES = 15
+
+
+def _aware(value: Optional[datetime]) -> Optional[datetime]:
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def locked_minutes_left(user: AdminUser, now: Optional[datetime] = None) -> int:
+    """Whole minutes (rounded up) until a locked login opens again; 0 when not locked."""
+    until = _aware(user.locked_until)
+    now = now or datetime.now(timezone.utc)
+    if until is None or until <= now:
+        return 0
+    return max(1, -(-int((until - now).total_seconds()) // 60))
+
+
+def is_locked(user: AdminUser) -> bool:
+    return locked_minutes_left(user) > 0
+
+
+def lock_message(minutes: int) -> str:
+    unit = "minute" if minutes == 1 else "minutes"
+    return f"Too many failed attempts. Try again in {minutes} {unit} or ask HR to unlock."
+
+
+def register_failed_login(user: AdminUser) -> bool:
+    """Counts a wrong password; returns True when this attempt locked the login."""
+    if user.locked_until is not None and not is_locked(user):
+        user.locked_until = None
+    user.failed_login_count = (user.failed_login_count or 0) + 1
+    if user.failed_login_count >= MAX_FAILED_LOGINS:
+        user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+        user.failed_login_count = 0
+        return True
+    return False
+
+
+def clear_lock(user: AdminUser) -> None:
+    user.failed_login_count = 0
+    user.locked_until = None
+
+
+# --- password rules ----------------------------------------------------------
+
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128
+COMMON_PASSWORDS = frozenset({
+    "password", "password1", "password12", "password123", "passw0rd", "p@ssw0rd", "12345678", "123456789",
+    "1234567890", "qwerty123", "qwerty12", "1q2w3e4r", "1qaz2wsx", "abc12345", "abcd1234", "admin123",
+    "admin1234", "welcome1", "welcome123", "welcome@123", "letmein1", "iloveyou1", "india123", "india@123",
+    "test1234", "test@123", "pass1234", "pass@123", "changeme1", "staunch123", "staunch@123", "hrms1234",
+    "payroll123", "monkey123", "dragon123", "sunshine1", "football1", "baseball1", "trustno1", "master123",
+})
+PASSWORD_RULES = (
+    f"At least {MIN_PASSWORD_LENGTH} characters",
+    "At least one letter and one number",
+    "Must not be or contain your username",
+    "Must not be a common password",
+)
+
+
+def password_problem(password: str, username: Optional[str] = None) -> Optional[str]:
+    """The first rule the password breaks, as a message for the user; None when it is acceptable."""
+    password = password or ""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+    if len(password) > MAX_PASSWORD_LENGTH:
+        return "Password is too long."
+    if not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+        return "Password must contain at least one letter and one number."
+    name = (username or "").strip().lower()
+    if name and name in password.lower():
+        return "Password must not contain your username."
+    if password.lower() in COMMON_PASSWORDS:
+        return "This password is too common. Choose another."
+    return None
 
 
 TEMP_PASSWORD_ALPHABET = "".join(
@@ -75,18 +174,27 @@ def login_block_reason(user: AdminUser) -> Optional[str]:
     return None
 
 
+def user_from_token(db: Session, token: str) -> AdminUser:
+    """The login a session token belongs to; 401 when the token is invalid,
+    revoked (token_version moved on), or the login is disabled or blocked."""
+    claims = decode_token_claims(token)
+    user = db.query(AdminUser).filter(AdminUser.username == claims["sub"]).first()
+    if user is None or not user.is_active or login_block_reason(user):
+        raise _credentials_exception()
+    if int(claims.get("tv") or 0) != (user.token_version or 0):
+        raise _credentials_exception()
+    return user
+
+
 def get_current_user(
     token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
 ) -> AdminUser:
-    username = decode_access_token(token)
-    user = db.query(AdminUser).filter(AdminUser.username == username).first()
-    if user is None or not user.is_active or login_block_reason(user):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return user
+    return user_from_token(db, token)
+
+
+def client_ip(request) -> Optional[str]:
+    client = getattr(request, "client", None)
+    return client.host if client else None
 
 
 def _require_password_current(user: AdminUser) -> None:

@@ -119,3 +119,8 @@ class EmployeeTaxDeclaration(Base, TimestampMixin):
     previous_employer_tds: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
     # Old regime only: total of HR-verified deductions (80C, 80D, HRA exemption, ...), already capped.
     old_regime_deductions: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
+    # Salary and TDS of this financial year paid before this system was used, for
+    # the months up to and including opening_through (the last day of that month).
+    opening_gross: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
+    opening_tds: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
+    opening_through: Mapped[Optional[date]] = mapped_column(Date, nullable=True)

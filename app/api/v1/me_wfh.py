@@ -44,7 +44,8 @@ def wfh_preview(db: Session, employee: Employee, from_date: date, to_date: date,
 def my_wfh_rules(employee: Employee = Depends(get_current_employee), db: Session = Depends(get_db)):
     manager = workflow.approving_manager(db, employee, "WFH")
     return WfhRules(min_notice_days=policy_for(db, employee).wfh_min_notice_days, has_manager=manager is not None,
-                    manager_name=employee_full_name(manager), chain=chain_for(db, "WFH"))
+                    manager_name=employee_full_name(manager), chain=chain_for(db, "WFH"),
+                    auto_approved=bool(employee.approval_exempt))
 
 
 @router.get("/wfh-preview", response_model=WfhPreview)

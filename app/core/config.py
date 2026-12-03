@@ -80,6 +80,13 @@ class Settings(BaseSettings):
     # of each month at 00:30 server local time.
     LEAVE_CREDIT_ENABLED: bool = True
 
+    # --- Email (SMTP settings are stored in the database, Settings > Email) --
+    # Base URL used for links inside emails.
+    APP_BASE_URL: str = "http://localhost:3001"
+    # Background outbox sender and the daily reminder / summary emails.
+    EMAIL_JOBS_ENABLED: bool = True
+    EMAIL_SMTP_TIMEOUT_SECONDS: float = 20.0
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]

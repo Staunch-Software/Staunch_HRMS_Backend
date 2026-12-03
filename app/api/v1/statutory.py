@@ -249,6 +249,9 @@ def _declaration_for_year(declaration: EmployeeTaxDeclaration) -> TaxDeclaration
         old_regime_deductions=_optional_float(declaration.old_regime_deductions),
         previous_employer_income=_optional_float(declaration.previous_employer_income),
         previous_employer_tds=_optional_float(declaration.previous_employer_tds),
+        opening_gross=_optional_float(declaration.opening_gross),
+        opening_tds=_optional_float(declaration.opening_tds),
+        opening_through=declaration.opening_through,
     )
 
 

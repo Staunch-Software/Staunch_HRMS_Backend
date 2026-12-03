@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -19,19 +19,20 @@ from app.schemas.pay_group import (
     PayGroupTestRequest,
     PayGroupUpdate,
 )
+from app.services import audit
 from app.services.payroll_engine.formula import admin
 from app.services.payroll_engine.formula.compiled import validate_definition
 from app.services.payroll_engine.formula.history import converted_definition, save_definition
 from app.services.payroll_engine.formula.reference import formula_reference
 from app.services.payroll_engine.formula.tester import TestInputError, month_bounds, run_test
 from app.services.payroll_engine.pay_group_runner import resolve_pay_profile
+from app.services.pay_profiles import PayProfileError, save_profile
 from app.services.payroll_settings import rounding_defaults
 from app.services.payroll_engine.pay_groups import (
     FORMULA,
     PayGroupParamsError,
     get_strategy,
     param_spec,
-    validate_profile_for_group,
 )
 
 router = APIRouter(tags=["pay-groups"], dependencies=[Depends(get_current_user)])
@@ -115,6 +116,8 @@ def create_pay_group(payload: PayGroupCreate, db: Session = Depends(get_db),
         definition, note = admin.starter_definition(db), payload.note or "Created from the starter definition"
     group = _admin_call(admin.create_group, db, payload.code, payload.name, payload.description, definition,
                         user.username, note, payload.is_active)
+    audit.record(db, user, "pay_group.create", entity_type="pay_group", entity_id=group.id,
+                 summary=f"Created pay group {group.code} ({group.name})", details={"note": note})
     db.commit()
     db.refresh(group)
     return _read(db, group)
@@ -129,6 +132,8 @@ def get_pay_group(group_id: int, db: Session = Depends(get_db)):
 def update_pay_group(group_id: int, payload: PayGroupUpdate, db: Session = Depends(get_db),
                      user: AdminUser = Depends(get_current_user)):
     group = _get_group(db, group_id)
+    before = audit.snapshot(group, fields=("name", "description", "is_active", "definition_version"))
+    old_params = group.params
     data = payload.model_dump(exclude_unset=True)
     if payload.expected_version is not None and payload.expected_version != (group.definition_version or 0):
         raise HTTPException(status_code=409, detail=(
@@ -157,6 +162,17 @@ def update_pay_group(group_id: int, payload: PayGroupUpdate, db: Session = Depen
             setattr(group, key, data[key].strip() if key == "name" else data[key])
     if data.get("is_active") is not None:
         group.is_active = data["is_active"]
+    diff = audit.changes(before, audit.snapshot(group, fields=("name", "description", "is_active",
+                                                                "definition_version")))
+    if "params" in data and data["params"] != old_params:
+        diff["params"] = {"from": old_params, "to": data["params"]}
+    if diff:
+        what = (f"saved definition v{group.definition_version}" if "definition_version" in diff
+                else ", ".join(diff))
+        if payload.note and "definition_version" in diff:
+            diff["note"] = payload.note
+        audit.record(db, user, "pay_group.update", entity_type="pay_group", entity_id=group.id,
+                     summary=f"Updated pay group {group.code}: {what}", details=diff)
     db.commit()
     db.refresh(group)
     return _read(db, group)
@@ -171,13 +187,16 @@ def duplicate_pay_group(group_id: int, payload: PayGroupDuplicate, db: Session =
     description = payload.description if payload.description is not None else source.description
     group = _admin_call(admin.create_group, db, payload.code, payload.name, description, definition,
                         user.username, note)
+    audit.record(db, user, "pay_group.create", entity_type="pay_group", entity_id=group.id,
+                 summary=f"Created pay group {group.code} as a copy of {source.code}", details={"note": note})
     db.commit()
     db.refresh(group)
     return _read(db, group)
 
 
 @router.patch("/pay-groups/{group_id}/status", response_model=PayGroupRead)
-def set_pay_group_status(group_id: int, payload: PayGroupStatusUpdate, db: Session = Depends(get_db)):
+def set_pay_group_status(group_id: int, payload: PayGroupStatusUpdate, db: Session = Depends(get_db),
+                         user: AdminUser = Depends(get_current_user)):
     group = _get_group(db, group_id)
     if not payload.is_active and group.is_active and not payload.force:
         count = admin.open_profile_count(db, group.id, date.today())
@@ -187,6 +206,10 @@ def set_pay_group_status(group_id: int, payload: PayGroupStatusUpdate, db: Sessi
                             "them to another group first, or deactivate with force=true"),
                 "employees_count": count,
             })
+    if group.is_active != payload.is_active:
+        audit.record(db, user, "pay_group.status_change", entity_type="pay_group", entity_id=group.id,
+                     summary=f"{'Activated' if payload.is_active else 'Deactivated'} pay group {group.code}",
+                     details={"is_active": {"from": group.is_active, "to": payload.is_active}})
     group.is_active = payload.is_active
     db.commit()
     db.refresh(group)
@@ -289,42 +312,18 @@ def list_pay_profiles(employee_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/employees/{employee_id}/pay-profile", response_model=EmployeePayProfileRead)
-def set_pay_profile(employee_id: int, payload: EmployeePayProfileUpsert, db: Session = Depends(get_db)):
-    """Creates a new effective-dated profile. The profile currently open (no
-    effective_to) is closed the day before the new one starts; history is
-    never edited in place, so past runs stay reproducible. For a FORMULA group
-    the employee custom fields (extra) are checked against the definition and a
-    full month is test-calculated: any error is reported."""
-    _require_employee(db, employee_id)
+def set_pay_profile(employee_id: int, payload: EmployeePayProfileUpsert, db: Session = Depends(get_db),
+                    user: AdminUser = Depends(get_current_user)):
+    """Creates a new effective-dated profile (see app.services.pay_profiles)."""
+    employee = _require_employee(db, employee_id)
     group = db.get(PayGroup, payload.pay_group_id)
     if not group:
         raise HTTPException(status_code=404, detail="Pay group not found")
-    if not group.is_active:
-        raise HTTPException(status_code=400, detail=f"Pay group {group.code} is inactive")
-
-    new_profile = EmployeePayProfile(employee_id=employee_id, effective_to=None, **payload.model_dump())
-    errors = validate_profile_for_group(group, new_profile)
-    if errors:
-        raise HTTPException(status_code=400, detail=f"Invalid pay profile for {group.code}: " + "; ".join(errors))
-
-    open_profiles = (
-        db.query(EmployeePayProfile)
-        .filter(EmployeePayProfile.employee_id == employee_id, EmployeePayProfile.effective_to.is_(None))
-        .all()
-    )
-    for previous in open_profiles:
-        if payload.effective_from < previous.effective_from:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"effective_from {payload.effective_from} is before the current profile's "
-                    f"effective_from {previous.effective_from}"
-                ),
-            )
-        # Same-day replacement leaves the old row as an empty range (kept for audit).
-        previous.effective_to = payload.effective_from - timedelta(days=1)
-
-    db.add(new_profile)
+    values = payload.model_dump(exclude={"pay_group_id", "effective_from"})
+    try:
+        new_profile = save_profile(db, employee, group, payload.effective_from, values, user)
+    except PayProfileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     db.commit()
     db.refresh(new_profile)
     return _profile_read(new_profile)

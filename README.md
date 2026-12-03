@@ -18,7 +18,28 @@ source .venv/bin/activate
 
 pip install -r requirements.txt
 cp .env.example .env   # then edit .env if you need non-default values
+python scripts/generate_encryption_key.py   # put the printed key in .env as FIELD_ENCRYPTION_KEY
 ```
+
+`FIELD_ENCRYPTION_KEY` encrypts Aadhaar, PAN and bank account numbers in the
+database. Each database needs its own key, set **before** running the
+migrations. Back it up: without it the encrypted values can't be read. A copy
+of someone else's database only works with their key.
+
+### Updating after a pull
+
+Whenever you pull new code, bring your database up to date before starting
+the server; otherwise you get errors such as `column admin_users.role does
+not exist` or `relation "attendance_sync_runs" does not exist`:
+
+```bash
+pip install -r requirements.txt
+alembic upgrade head
+alembic current          # must show the single "(head)" revision
+python -m app.db.seed.seed_all
+```
+
+Back up your database first (`pg_dump -Fc`) if it holds data you care about.
 
 ### Database
 
@@ -111,24 +132,17 @@ sufficient for Phase 1 since there's no JSONB-heavy logic yet. Later
 phases with heavier Postgres-specific behavior (JSONB queries, etc.) may
 need a real Postgres test schema instead.
 
-## Known gap: bank account number is not encrypted at rest
+## Encryption at rest
 
-`EmployeeBankAccount.account_number` is stored as a plain string column in
-Phase 1 (see the `TODO` in `app/models/employee.py`). This was a deliberate
-scope decision to keep Phase 1 contained — **encrypt this before any real
-production data goes in**, e.g. via Postgres `pgcrypto` or an
-application-level Fernet key. IFSC code and account number format are
-validated in the Pydantic schema (`app/schemas/employee.py`) but that does
-not substitute for encryption at rest.
+Aadhaar, PAN and bank account numbers (employee bank accounts, bank file
+items and the company debit account) are Fernet-encrypted with
+`FIELD_ENCRYPTION_KEY` (`app/core/crypto.py`), and generated bank files are
+encrypted on disk. API responses mask them; HR can reveal them per employee.
+IFSC code and account number format are still validated in the Pydantic
+schema (`app/schemas/employee.py`).
 
 ## Auth note
 
-JWT auth (`POST /auth/login`, `GET /auth/me`) is implemented and working,
-but the CRUD endpoints (`employees`, `salary-components`, `pay-schedules`,
-`org`, `payroll-summary`) are **not currently gated** behind
-`get_current_user`. This is because the Phase 1 frontend scope does not
-wire `Admin_Login.js` to the new backend or attach a bearer token to
-existing calls — gating those endpoints now would break the working Pay
-Schedule / Salary Components / Employee pages with no way to authenticate
-from the UI yet. Add `Depends(get_current_user)` to each router once the
-login page is wired up (a good candidate for the start of Phase 2).
+JWT auth (`POST /auth/login`, `GET /auth/me`) protects every endpoint. Users
+have a role: `HR` users reach the HR API, `EMPLOYEE` users (logins created
+by HR, username = employee code) reach only the `/me/...` self-service API.

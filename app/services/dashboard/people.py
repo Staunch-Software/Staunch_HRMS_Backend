@@ -25,12 +25,15 @@ def full_name(first, middle, last) -> str:
     return " ".join(part for part in (first, middle, last) if part)
 
 
-def active_employees(db: Session) -> list:
+def active_employees(db: Session, attendance_only: bool = False) -> list:
     """Explicit columns only, so this keeps working while newer Employee
-    columns are still unmigrated in a database."""
+    columns are still unmigrated in a database. attendance_only leaves out
+    employees exempt from attendance."""
     stmt = select(
         Employee.id, Employee.work_location_id, Employee.date_of_joining
     ).where(Employee.status == ACTIVE)
+    if attendance_only:
+        stmt = stmt.where(Employee.attendance_exempt.is_(False))
     return list(db.execute(stmt))
 
 

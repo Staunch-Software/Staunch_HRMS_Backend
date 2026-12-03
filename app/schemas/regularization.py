@@ -40,6 +40,7 @@ class RegularizationRules(BaseModel):
     has_manager: bool
     manager_name: Optional[str] = None
     chain: str
+    auto_approved: bool = False
 
 
 class ApprovalsInboxAll(ApprovalsInboxWithWfh):

@@ -163,6 +163,10 @@ class TaxDeclarationForYear(TaxDeclarationUpdate):
     id: Optional[int] = None
     employee_id: int
     financial_year: str
+    # Read-only here: set by the opening salary/TDS import.
+    opening_gross: Optional[float] = None
+    opening_tds: Optional[float] = None
+    opening_through: Optional[date] = None
 
 
 class AnnualTaxBreakdown(BaseModel):

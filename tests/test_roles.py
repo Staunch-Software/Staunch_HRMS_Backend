@@ -30,14 +30,15 @@ def create_logins(client, employee_ids):
 
 
 def employee_token(client, db_session, code="STEMP0001", first="Asha", last="Kumar", new_password="NewPass123"):
-    """Creates an employee + login, changes the temp password, returns (employee, token)."""
+    """Creates an employee + login, changes the temp password, returns (employee, token).
+    The password change revokes the old token, so the fresh one from the response is returned."""
     employee = add_employee(db_session, code, first, last)
     temp = create_logins(client, [employee.id])["created"][0]["temporary_password"]
     token = login(client, code, temp).json()["access_token"]
     response = client.post(f"{API}/auth/change-password", headers=bearer(token),
                            json={"current_password": temp, "new_password": new_password})
     assert response.status_code == 200, response.text
-    return employee, token
+    return employee, response.json()["access_token"]
 
 
 def test_existing_users_default_to_hr(client, db_session):
@@ -105,8 +106,11 @@ def test_must_change_password_flow(client, db_session):
     assert change("not-it", "NewPass123").status_code == 400
     assert change(temp, "short").status_code == 400
     assert change(temp, temp).status_code == 400
-    assert change(temp, "NewPass123").status_code == 200
+    changed = change(temp, "NewPass123")
+    assert changed.status_code == 200
 
+    assert client.get(f"{API}/me/profile", headers=bearer(token)).status_code == 401
+    token = changed.json()["access_token"]
     assert client.get(f"{API}/me/profile", headers=bearer(token)).status_code == 200
     assert login(client, "STEMP0001", temp).status_code == 401
     body = login(client, "STEMP0001", "NewPass123").json()

@@ -30,6 +30,13 @@ def run_monthly_credit(today: Optional[date] = None) -> Optional[dict]:
     db = SessionLocal()
     try:
         stats = credit_month(db, today.year, today.month, as_of=today)
+        from app.services import audit
+
+        audit.record(db, None, "leave_credit.month", entity_type="leave_credit", entity_id=today.strftime("%Y-%m"),
+                     summary=(f"Scheduled monthly leave credit for {today:%Y-%m}: "
+                              f"{stats.get('credit_entries', 0)} credit(s)"),
+                     details={k: str(v) for k, v in stats.items()
+                              if k in ("credit_entries", "days_credited", "lapse_entries", "carry_forward_entries")})
         db.commit()
         logger.info(
             "Monthly leave credit %s: %s credit(s), %s lapse(s), %s carry forward(s); missing joining date: %s",

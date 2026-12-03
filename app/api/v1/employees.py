@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import is_masked
 from app.core.db import get_db
 from app.core.security import get_current_user
+from app.models.user import AdminUser
 from app.models.employee import Employee, EmployeeBankAccount
 from app.models.salary_component import SalaryComponent
 from app.models.salary_structure import EmployeeSalaryStructureAssignment
@@ -19,7 +20,8 @@ from app.schemas.employee import (
     EmployeeUpdate,
 )
 from app.schemas.reporting import EmployeeBrief
-from app.services.reporting import reporting_manager_error
+from app.services import audit
+from app.services.reporting import employee_full_name, reporting_manager_error
 
 router = APIRouter(tags=["employees"], dependencies=[Depends(get_current_user)])
 
@@ -29,6 +31,13 @@ SENSITIVE_EMPLOYEE_FIELDS = ("aadhaar_number", "pan_number")
 
 def _keeps_stored(value) -> bool:
     return value is None or is_masked(value)
+
+
+def _label(employee: Employee) -> str:
+    return f"{employee_full_name(employee) or employee.employee_code} ({employee.employee_code})"
+
+
+BANK_AUDIT_EXCLUDE = ("id", "employee_id", "created_at", "updated_at")
 
 
 def _auto_create_basic_assignment(db: Session, employee: Employee) -> None:
@@ -59,7 +68,9 @@ def list_employees(db: Session = Depends(get_db)):
 
 
 @router.post("/employees", response_model=EmployeeRead, status_code=status.HTTP_201_CREATED)
-def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db)):
+def create_employee(
+    payload: EmployeeCreate, db: Session = Depends(get_db), current_user: AdminUser = Depends(get_current_user)
+):
     if db.query(Employee).filter(Employee.employee_code == payload.employee_code).first():
         raise HTTPException(
             status_code=400, detail=f"Employee ID '{payload.employee_code}' already exists."
@@ -73,6 +84,11 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db)):
             data[field] = None
     employee = Employee(**data)
     db.add(employee)
+    db.flush()
+    audit.record(db, current_user, "employee.create", entity_type="employee", entity_id=employee.id,
+                 employee_id=employee.id, summary=f"Added employee {_label(employee)}",
+                 details=audit.changes({}, {k: v for k, v in audit.snapshot(employee).items()
+                                            if v is not None and k != "id"}))
     db.commit()
     db.refresh(employee)
     _auto_create_basic_assignment(db, employee)
@@ -101,7 +117,10 @@ def list_direct_reports(employee_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/employees/{employee_id}", response_model=EmployeeRead)
-def update_employee(employee_id: int, payload: EmployeeUpdate, db: Session = Depends(get_db)):
+def update_employee(
+    employee_id: int, payload: EmployeeUpdate, db: Session = Depends(get_db),
+    current_user: AdminUser = Depends(get_current_user),
+):
     employee = db.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -120,31 +139,49 @@ def update_employee(employee_id: int, payload: EmployeeUpdate, db: Session = Dep
             raise HTTPException(status_code=400, detail=manager_error)
     # exclude_unset: a client that doesn't know about a field (e.g. an older
     # form without the master-data fields) must not wipe it.
+    before = audit.snapshot(employee)
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field in SENSITIVE_EMPLOYEE_FIELDS and _keeps_stored(value):
             continue
         setattr(employee, field, value)
+    diff = audit.changes(before, audit.snapshot(employee))
+    if diff:
+        audit.record(db, current_user, "employee.update", entity_type="employee", entity_id=employee.id,
+                     employee_id=employee.id, details=diff,
+                     summary=f"Updated {_label(employee)}: {', '.join(diff)}")
     db.commit()
     db.refresh(employee)
     return employee
 
 
 @router.patch("/employees/{employee_id}/status", response_model=EmployeeRead)
-def update_employee_status(employee_id: int, payload: EmployeeStatusUpdate, db: Session = Depends(get_db)):
+def update_employee_status(
+    employee_id: int, payload: EmployeeStatusUpdate, db: Session = Depends(get_db),
+    current_user: AdminUser = Depends(get_current_user),
+):
     employee = db.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    old_status = employee.status
     employee.status = payload.status
+    if old_status != employee.status:
+        audit.record(db, current_user, "employee.status_change", entity_type="employee", entity_id=employee.id,
+                     employee_id=employee.id, details={"status": {"from": old_status, "to": employee.status}},
+                     summary=f"Changed status of {_label(employee)} from {old_status} to {employee.status}")
     db.commit()
     db.refresh(employee)
     return employee
 
 
 @router.delete("/employees/{employee_id}")
-def delete_employee(employee_id: int, db: Session = Depends(get_db)):
+def delete_employee(
+    employee_id: int, db: Session = Depends(get_db), current_user: AdminUser = Depends(get_current_user)
+):
     employee = db.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    audit.record(db, current_user, "employee.delete", entity_type="employee", entity_id=employee.id,
+                 summary=f"Deleted employee {_label(employee)}")
     db.delete(employee)
     db.commit()
     return {"success": True}
@@ -176,10 +213,13 @@ def upsert_bank_account(
     employee_id: int,
     payload: EmployeeBankAccountUpdate,
     db: Session = Depends(get_db),
+    current_user: AdminUser = Depends(get_current_user),
 ):
-    if not db.get(Employee, employee_id):
+    employee = db.get(Employee, employee_id)
+    if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     account = _get_primary_bank_account(db, employee_id)
+    before = audit.snapshot(account, exclude=BANK_AUDIT_EXCLUDE) if account else {}
     data = payload.model_dump()
     if _keeps_stored(data["account_number"]):
         if not account:
@@ -191,18 +231,32 @@ def upsert_bank_account(
     else:
         account = EmployeeBankAccount(employee_id=employee_id, **data)
         db.add(account)
+    db.flush()
+    diff = audit.changes(before, audit.snapshot(account, exclude=BANK_AUDIT_EXCLUDE))
+    if diff:
+        audit.record(db, current_user, "employee.bank_update", entity_type="bank_account", entity_id=account.id,
+                     employee_id=employee_id, details=diff,
+                     summary=f"Updated bank account of {_label(employee)}: {', '.join(diff)}")
     db.commit()
     db.refresh(account)
     return account
 
 
 @router.get("/employees/{employee_id}/sensitive", response_model=EmployeeSensitiveRead)
-def get_employee_sensitive(employee_id: int, db: Session = Depends(get_db)):
+def get_employee_sensitive(
+    employee_id: int, db: Session = Depends(get_db), current_user: AdminUser = Depends(get_current_user)
+):
     """Unmasked Aadhaar, PAN and primary account number, for the HR edit form's reveal."""
     employee = db.get(Employee, employee_id)
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
     account = _get_primary_bank_account(db, employee_id)
+    fields = [label for label, value in (("Aadhaar", employee.aadhaar_number), ("PAN", employee.pan_number),
+                                         ("Account number", account.account_number if account else None)) if value]
+    audit.record(db, current_user, "employee.reveal_sensitive", entity_type="employee", entity_id=employee.id,
+                 employee_id=employee.id, details={"fields": fields},
+                 summary=f"Viewed {', '.join(fields) or 'sensitive fields (none stored)'} of {_label(employee)}")
+    db.commit()
     return EmployeeSensitiveRead(
         employee_id=employee.id,
         aadhaar_number=employee.aadhaar_number,

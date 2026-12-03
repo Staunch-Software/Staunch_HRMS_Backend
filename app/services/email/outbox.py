@@ -1,0 +1,213 @@
+"""The email outbox. `queue*` only add EmailMessage rows (no commit, no
+network); `send_pending` (background job) delivers them over SMTP, up to
+MAX_ATTEMPTS tries each. Errors are stored without secrets."""
+import logging
+import smtplib
+import ssl
+from datetime import datetime, timezone
+from email.message import EmailMessage as MimeMessage
+from email.utils import formataddr, make_msgid
+from typing import Iterable, Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.config import settings as app_settings
+from app.models.email import (
+    MAX_ATTEMPTS,
+    SECURITY_SSL,
+    SECURITY_STARTTLS,
+    STATUS_FAILED,
+    STATUS_QUEUED,
+    STATUS_SENT,
+    EmailMessage,
+)
+from app.services.email import template
+from app.services.email.settings import can_send, email_settings, is_configured, user_email
+
+logger = logging.getLogger(__name__)
+
+BATCH_SIZE = 25  # Microsoft 365 allows 30 messages a minute per mailbox.
+MAX_ERROR = 500
+CONNECTION_ERRORS = (smtplib.SMTPAuthenticationError, smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected,
+                     smtplib.SMTPHeloError, smtplib.SMTPNotSupportedError, ssl.SSLError, OSError)
+
+
+class SendError(RuntimeError):
+    pass
+
+
+def queue(db: Session, to: str, subject: str, html: str, text: Optional[str] = None, *, cc: Optional[str] = None,
+          attachment_filename: Optional[str] = None, attachment_data: Optional[bytes] = None,
+          attachment_ref: Optional[str] = None, category: Optional[str] = None, related_type: Optional[str] = None,
+          related_id=None, employee_id: Optional[int] = None, created_by: Optional[int] = None) -> EmailMessage:
+    message = EmailMessage(
+        to_address=to.strip(), cc=cc, subject=subject[:300], html=html, text=text,
+        attachment_filename=attachment_filename, attachment_data=attachment_data, attachment_ref=attachment_ref,
+        status=STATUS_QUEUED, attempts=0, category=category, related_type=related_type,
+        related_id=None if related_id is None else str(related_id), employee_id=employee_id, created_by=created_by,
+    )
+    db.add(message)
+    return message
+
+
+def queue_for_users(db: Session, user_ids: Iterable[Optional[int]], toggle: str, subject: str, heading: str,
+                    paragraphs: list[str], link: Optional[str], *, exclude: Iterable[Optional[int]] = (),
+                    category: Optional[str] = None, related=None) -> int:
+    """One email per distinct address of the given logins, when email is on
+    and the `toggle` setting (e.g. notify_request_decided) is on."""
+    settings = email_settings(db)
+    if not can_send(settings) or not getattr(settings, toggle, False):
+        return 0
+    ids = sorted({uid for uid in user_ids if uid is not None} - set(exclude))
+    if not ids:
+        return 0
+    html, text = template.render(db, heading, paragraphs, link=link)
+    related_type, related_id = related if related else (None, None)
+    seen, count = set(), 0
+    for uid in ids:
+        address, employee_id = user_email(db, uid)
+        if not address or address.lower() in seen:
+            continue
+        seen.add(address.lower())
+        queue(db, address, subject, html, text, category=category, related_type=related_type,
+              related_id=related_id, employee_id=employee_id)
+        count += 1
+    return count
+
+
+def sanitize_error(exc: BaseException, settings) -> str:
+    text = f"{type(exc).__name__}: {exc}"
+    password = getattr(settings, "password", None)
+    if password:
+        text = text.replace(password, "***")
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        text += (" - check the username and password, and that SMTP AUTH is enabled for this mailbox "
+                 "in the Microsoft 365 admin center.")
+    return text[:MAX_ERROR]
+
+
+def _sender(settings) -> str:
+    address = settings.from_address or settings.username
+    return formataddr((settings.from_name or "", address)) if settings.from_name else address
+
+
+def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, bytes]] = None) -> MimeMessage:
+    mime = MimeMessage()
+    mime["Subject"] = message.subject
+    mime["From"] = _sender(settings)
+    mime["To"] = message.to_address
+    if message.cc:
+        mime["Cc"] = message.cc
+    if settings.reply_to:
+        mime["Reply-To"] = settings.reply_to
+    mime["Message-ID"] = make_msgid(domain=(settings.from_address or settings.username or "staunch").split("@")[-1])
+    mime.set_content(message.text or "This message needs an HTML-capable mail client.")
+    mime.add_alternative(message.html, subtype="html")
+    if attachment is not None:
+        name, data = attachment
+        maintype, subtype = ("application", "pdf") if name.lower().endswith(".pdf") else ("application", "octet-stream")
+        mime.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
+    return mime
+
+
+def smtp_send(settings, mime: MimeMessage) -> None:
+    timeout = app_settings.EMAIL_SMTP_TIMEOUT_SECONDS
+    host, port = settings.host, int(settings.port)
+    if settings.security == SECURITY_SSL:
+        smtp = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context())
+    else:
+        smtp = smtplib.SMTP(host, port, timeout=timeout)
+    try:
+        smtp.ehlo()
+        if settings.security == SECURITY_STARTTLS:
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.ehlo()
+        if settings.username and settings.password:
+            smtp.login(settings.username, settings.password)
+        smtp.send_message(mime)
+    finally:
+        try:
+            smtp.quit()
+        except Exception:  # noqa: BLE001 - the connection may already be gone
+            pass
+
+
+def _attachment(db: Session, message: EmailMessage) -> Optional[tuple[str, bytes]]:
+    if message.attachment_data is not None:
+        return message.attachment_filename or "attachment", message.attachment_data
+    if message.attachment_ref:
+        from app.services.email.payslips import resolve_attachment
+
+        return resolve_attachment(db, message.attachment_ref)
+    return None
+
+
+def deliver(db: Session, settings, message: EmailMessage) -> None:
+    """Sends one message now (raises on failure)."""
+    smtp_send(settings, build_mime(settings, message, _attachment(db, message)))
+
+
+def send_pending(db: Session, limit: int = BATCH_SIZE, now: Optional[datetime] = None) -> dict:
+    """Sends up to `limit` queued messages, committing after each. A
+    connection / login problem stops the batch so the rest keep their tries."""
+    settings = email_settings(db)
+    stats = {"sent": 0, "failed": 0, "retry": 0}
+    if not can_send(settings):
+        return stats
+    rows = (db.query(EmailMessage).filter(EmailMessage.status == STATUS_QUEUED)
+            .order_by(EmailMessage.id).limit(limit).all())
+    for message in rows:
+        message.attempts = (message.attempts or 0) + 1
+        try:
+            deliver(db, settings, message)
+        except Exception as exc:  # noqa: BLE001 - every failure is recorded on the message
+            message.last_error = sanitize_error(exc, settings)
+            if message.attempts >= MAX_ATTEMPTS:
+                message.status = STATUS_FAILED
+                stats["failed"] += 1
+            else:
+                stats["retry"] += 1
+            db.commit()
+            logger.warning("Email %s to %s not sent (attempt %s): %s", message.id, message.to_address,
+                           message.attempts, message.last_error)
+            if isinstance(exc, CONNECTION_ERRORS):
+                break
+            continue
+        message.status = STATUS_SENT
+        message.sent_at = now or datetime.now(timezone.utc)
+        message.last_error = None
+        db.commit()
+        stats["sent"] += 1
+    return stats
+
+
+def retry(message: EmailMessage) -> None:
+    message.status = STATUS_QUEUED
+    message.attempts = 0
+    message.last_error = None
+
+
+def send_test(db: Session, to: str, actor_id: Optional[int] = None) -> EmailMessage:
+    """Sends a test email right away with the saved settings (even while
+    email is switched off) and records it in the outbox. Commits."""
+    settings = email_settings(db)
+    if not is_configured(settings):
+        raise SendError("Fill in the SMTP server and the from address (or username) first.")
+    html, text = template.render(
+        db, "Test email from Staunch HRMS",
+        ["Your email settings work. Staunch HRMS can send notifications, reminders and payslips from this "
+         "mailbox."],
+    )
+    message = queue(db, to, "Staunch HRMS test email", html, text, category="TEST", created_by=actor_id)
+    message.attempts = 1
+    try:
+        deliver(db, settings, message)
+    except Exception as exc:  # noqa: BLE001 - reported to HR
+        message.status = STATUS_FAILED
+        message.last_error = sanitize_error(exc, settings)
+        db.commit()
+        raise SendError(message.last_error) from exc
+    message.status = STATUS_SENT
+    message.sent_at = datetime.now(timezone.utc)
+    db.commit()
+    return message

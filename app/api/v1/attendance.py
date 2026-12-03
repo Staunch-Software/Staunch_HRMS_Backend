@@ -29,6 +29,7 @@ from app.schemas.attendance import (
     AttendanceSyncRunRead,
     AttendanceSyncStatus,
 )
+from app.services import audit
 from app.services.attendance.coverage import catch_up, coverage_status
 from app.services.attendance.devices import device_labels, label_of
 from app.services.attendance.effective import active_overrides, worked_minutes
@@ -270,6 +271,18 @@ def save_day_override(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     row, _ = save_override(db, employee.id, employee.employee_code, work_date, values,
                            source=SOURCE_MANUAL, created_by=user.username)
+    if kind == KIND_TIMES:
+        what = " ".join(f"{side} {value}" for side, value in (("IN", payload.punch_in), ("OUT", payload.punch_out))
+                        if value) or "times cleared"
+    else:
+        what = " ".join(v for v in (status_code, leave_code, payload.half) if v)
+    audit.record(db, user, "attendance.override", entity_type="attendance_day", entity_id=f"{employee.id}:{work_date}",
+                 employee_id=employee.id,
+                 summary=f"Corrected attendance of {employee.first_name} ({employee.employee_code}) on "
+                         f"{work_date:%d %b %Y}: {what}",
+                 details={"kind": kind, "status_code": status_code, "leave_type_code": leave_code,
+                          "punch_in": payload.punch_in, "punch_out": payload.punch_out, "half": payload.half,
+                          "reason": reason})
     try:
         db.commit()
     except IntegrityError as exc:
@@ -287,10 +300,14 @@ def revert_day_override(
     user: AdminUser = Depends(get_current_user),
 ):
     """Deactivates the active correction; the day falls back to Matrix data."""
-    _require_employee(db, employee_id)
+    employee = _require_employee(db, employee_id)
     row = revert_override(db, employee_id, work_date, user.username)
     if row is None:
         raise HTTPException(status_code=404, detail="No active correction for this day.")
+    audit.record(db, user, "attendance.override_revert", entity_type="attendance_day",
+                 entity_id=f"{employee.id}:{work_date}", employee_id=employee.id,
+                 summary=f"Removed the attendance correction of {employee.first_name} ({employee.employee_code}) "
+                         f"on {work_date:%d %b %Y}")
     db.commit()
     db.refresh(row)
     return row

@@ -50,6 +50,7 @@ from app.models.regularization import AttendanceRegularization
 from app.models.user import AdminUser
 from app.models.wfh import WfhRequest
 from app.services import approval_settings as approvals
+from app.services import audit
 from app.services.approval_settings import REQUEST_LEAVE, REQUEST_PERMISSION, REQUEST_REGULARIZATION, REQUEST_WFH
 from app.services.leave import balance as balance_service
 from app.services.leave import notify
@@ -65,6 +66,37 @@ class WorkflowError(Exception):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+
+
+AUDIT_PREFIX = {REQUEST_LEAVE: "leave", REQUEST_PERMISSION: "permission", REQUEST_WFH: "wfh",
+                REQUEST_REGULARIZATION: "regularization"}
+AUDIT_ENTITY = {REQUEST_LEAVE: "leave_application", REQUEST_PERMISSION: "permission_request",
+                REQUEST_WFH: "wfh_request", REQUEST_REGULARIZATION: "regularization"}
+
+
+def audit_request(db: Session, request, user: Optional[AdminUser], verb: str, comment: Optional[str] = None,
+                  **extra) -> None:
+    """Activity entry for a leave / permission / WFH / missed-punch step."""
+    request_type = request_type_of(request)
+    employee = request.employee or db.get(Employee, request.employee_id)
+    person, what = notify.who(employee), notify.describe(request)
+    summary = {
+        "apply": f"{person} requested {what}",
+        "record": f"Recorded {what} for {person} (approved)",
+        "auto_approve": f"Approved {what} for {person} automatically (exempt from approvals)",
+        "manager_approve": f"Manager approved {what} for {person}",
+        "manager_reject": f"Manager rejected {what} for {person}",
+        "approve": f"Approved {what} for {person}",
+        "reject": f"Rejected {what} for {person}",
+        "cancel": f"Cancelled {what} for {person}",
+        "employee_cancel": f"{person} cancelled {what}",
+    }.get(verb, f"{verb} {what} for {person}")
+    details = {"status": request.status, **extra}
+    if comment and comment.strip():
+        details["comment"] = comment.strip()
+    audit.record(db, user, f"{AUDIT_PREFIX.get(request_type, 'request')}.{verb}",
+                 entity_type=AUDIT_ENTITY.get(request_type, "request"), entity_id=request.id,
+                 employee_id=request.employee_id, summary=summary, details=details)
 
 
 def _now() -> datetime:
@@ -123,6 +155,8 @@ def approving_manager(db: Session, employee: Employee, request_type: str = REQUE
     employee, inactive, or has no active login). With the REPORTING_MANAGER
     fallback an ineligible department manager is replaced by the employee's
     reporting manager when that one is eligible."""
+    if employee.approval_exempt:
+        return None
     settings = approvals.get_settings(db)
     chain = getattr(settings, approvals.CHAIN_FIELDS[request_type])
     if not approvals.chain_includes_manager(chain):
@@ -141,6 +175,28 @@ def submit_routing(db: Session, employee: Employee, request_type: str) -> tuple[
     """(initial status, manager) for a request the employee submits."""
     manager = approving_manager(db, employee, request_type)
     return (STATUS_PENDING_MANAGER if manager else STATUS_PENDING_HR), manager
+
+
+AUTO_APPROVED_COMMENT = "Approved automatically: this employee is exempt from approvals."
+
+
+def finish_submission(db: Session, request, user: AdminUser) -> None:
+    """Records and announces a request the employee just submitted. For an
+    employee exempt from approvals it is approved at once, with the same
+    checks and effects (leave debit, missed-punch fill) as a final approval."""
+    audit_request(db, request, user, "apply")
+    employee = request.employee or db.get(Employee, request.employee_id)
+    if not employee.approval_exempt:
+        notify.submitted(db, request, user)
+        return
+    chargeable = _final_check(db, request)
+    request.status = STATUS_APPROVED
+    request.hr_action_at = _now()
+    request.hr_comment = AUTO_APPROVED_COMMENT
+    db.flush()
+    audit_request(db, request, None, "auto_approve")
+    _final_apply(db, request, user, chargeable)
+    notify.auto_approved(db, request, user)
 
 
 def next_status_after_manager(db: Session, request_type: str, approve: bool) -> str:
@@ -320,7 +376,7 @@ def apply_leave(
     )
     db.add(application)
     db.flush()
-    notify.submitted(db, application, user)
+    finish_submission(db, application, user)
     return application
 
 
@@ -367,6 +423,7 @@ def record_leave_on_behalf(
     db.add(application)
     db.flush()
     balance_service.debit_for_application(db, application, days=chargeable, created_by=hr_user.id)
+    audit_request(db, application, hr_user, "record", comment, warnings=warnings or None)
     notify.recorded(db, application, hr_user)
     return application, warnings
 
@@ -408,6 +465,8 @@ def manager_decide(db: Session, request: Request, user: AdminUser, approve: bool
     request.manager_comment = (comment or "").strip() or None
     request.status = new_status
     db.flush()
+    audit_request(db, request, user, "manager_approve" if approve else "manager_reject", comment,
+                  final=new_status == STATUS_APPROVED)
     if new_status == STATUS_APPROVED:
         _final_apply(db, request, user, chargeable)
         notify.manager_final_approved(db, request, user)
@@ -436,6 +495,7 @@ def hr_approve(db: Session, request: Request, user: AdminUser, comment: Optional
     request.hr_comment = (comment or "").strip() or None
     db.flush()
     _final_apply(db, request, user, chargeable)
+    audit_request(db, request, user, "approve", comment)
     notify.hr_decided(db, request, user, True)
     return request
 
@@ -447,6 +507,7 @@ def hr_reject(db: Session, request: Request, user: AdminUser, comment: Optional[
     request.hr_action_at = _now()
     request.hr_comment = (comment or "").strip() or None
     db.flush()
+    audit_request(db, request, user, "reject", comment)
     notify.hr_decided(db, request, user, False)
     return request
 
@@ -458,6 +519,7 @@ def cancel_by_employee(db: Session, request: Request, user: AdminUser, comment: 
         raise WorkflowError("Only pending requests can be cancelled. Contact HR to cancel an approved one.", 409)
     previous_status = request.status
     _cancel(db, request, user, comment)
+    audit_request(db, request, user, "employee_cancel", comment, previous_status=previous_status)
     notify.cancelled_by_employee(db, request, user, previous_status)
     return request
 
@@ -469,6 +531,7 @@ def cancel_by_hr(db: Session, request: Request, user: AdminUser, comment: Option
     _cancel(db, request, user, comment)
     if was_approved and isinstance(request, LeaveApplication):
         balance_service.reverse_for_application(db, request, created_by=user.id, note="Approved leave cancelled by HR")
+    audit_request(db, request, user, "cancel", comment, was_approved=was_approved)
     notify.cancelled_by_hr(db, request, user)
     return request
 
@@ -590,7 +653,7 @@ def apply_permission(
     )
     db.add(request)
     db.flush()
-    notify.submitted(db, request, user)
+    finish_submission(db, request, user)
     return request
 
 
@@ -620,6 +683,7 @@ def record_permission_on_behalf(
     )
     db.add(request)
     db.flush()
+    audit_request(db, request, hr_user, "record", comment, warnings=warnings or None)
     notify.recorded(db, request, hr_user)
     return request, warnings
 

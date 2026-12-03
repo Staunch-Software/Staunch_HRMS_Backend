@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings as app_settings
 from app.core.db import get_db
-from app.core.security import decode_access_token, login_block_reason, require_employee_user
+from app.core.security import is_locked, login_block_reason, require_employee_user, user_from_token
 from app.models.employee import Employee
 from app.models.mobile_attendance import SOURCE_APP, SOURCE_WEB, MobileDevice, MobilePunch
 from app.models.user import AdminUser
@@ -51,13 +51,10 @@ def _session_user(db: Session, token: Optional[str]) -> Optional[AdminUser]:
     if not token:
         return None
     try:
-        username = decode_access_token(token)
+        user = user_from_token(db, token)
     except HTTPException:
         return None
-    user = db.query(AdminUser).filter(AdminUser.username == username).first()
-    if user is None or not user.is_active or login_block_reason(user) or user.employee_id is None:
-        return None
-    return user
+    return user if user.employee_id is not None else None
 
 
 def mobile_caller(
@@ -73,7 +70,7 @@ def mobile_caller(
         if user is not None and user.employee_id != device.employee_id:
             raise HTTPException(status_code=403, detail="This phone is registered to another employee")
         login = db.query(AdminUser).filter(AdminUser.employee_id == device.employee_id).first()
-        if login is None or not login.is_active or login_block_reason(login):
+        if login is None or not login.is_active or login_block_reason(login) or is_locked(login):
             raise _unauthorized()
         return MobileCaller(login.employee, device, SOURCE_APP)
     if user is None:

@@ -77,6 +77,10 @@ EXACT_HEADERS = {
     "reportingmanager": "reporting_manager", "reportingmanagername": "reporting_manager",
     "reportingto": "reporting_manager", "reportsto": "reporting_manager", "manager": "reporting_manager",
     "managername": "reporting_manager",
+    "workemail": "work_email", "officialemail": "work_email", "officeemail": "work_email",
+    "companyemail": "work_email",
+    "attendanceexempt": "attendance_exempt", "payrollexempt": "payroll_exempt",
+    "approvalexempt": "approval_exempt",
     "reportingmanagerid": "reporting_manager_code", "reportingmanagercode": "reporting_manager_code",
     "reportingmanagerempid": "reporting_manager_code", "managerid": "reporting_manager_code",
     "managercode": "reporting_manager_code", "managerempid": "reporting_manager_code",
@@ -156,6 +160,10 @@ FIELD_PARSERS: dict[str, Callable[[Any], tuple]] = {
     "date_of_leaving": v.parse_date,
     "reporting_manager": v.parse_free_text,
     "reporting_manager_code": v.parse_free_text,
+    "work_email": v.parse_email,
+    "attendance_exempt": v.parse_yes_no,
+    "payroll_exempt": v.parse_yes_no,
+    "approval_exempt": v.parse_yes_no,
 }
 
 # Fields whose successful parse is real evidence that a column lines up.
@@ -183,6 +191,8 @@ FIELD_LABELS = {
     "emergency_contact_number": "Emergency Contact Number", "blood_group": "Blood Group",
     "insurance_applicable": "Insurance", "geographic_location": "Geographic Location", "client": "Client",
     "client_branch": "Client Branch", "date_of_leaving": "Date of Leaving",
+    "work_email": "Work Email", "attendance_exempt": "Attendance Exempt", "payroll_exempt": "Payroll Exempt",
+    "approval_exempt": "Approval Exempt",
 }
 
 SMART_CASE_FIELDS = {"client", "client_branch", "geographic_location", "highest_qualification", "university"}

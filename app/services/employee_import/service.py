@@ -33,6 +33,7 @@ SCALAR_FIELDS = [
     "contract_start_date", "contract_end_date", "stipend_amount", "remarks", "permanent_address",
     "aadhaar_number", "pan_number", "father_spouse_name", "relation", "emergency_contact_number",
     "blood_group", "geographic_location", "client", "client_branch",
+    "work_email", "attendance_exempt", "payroll_exempt", "approval_exempt",
 ]
 MERGE_FIELDS = SCALAR_FIELDS + [
     "name", "status", "department", "designation", "work_location", "bank_name", "account_number", "ifsc_code",
