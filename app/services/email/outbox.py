@@ -5,6 +5,7 @@ import logging
 import smtplib
 import ssl
 from datetime import datetime, timezone
+from functools import lru_cache
 from email.message import EmailMessage as MimeMessage
 from email.utils import formataddr, make_msgid
 from typing import Iterable, Optional
@@ -34,6 +35,44 @@ CONNECTION_ERRORS = (smtplib.SMTPAuthenticationError, smtplib.SMTPConnectError, 
 
 class SendError(RuntimeError):
     pass
+
+@lru_cache(maxsize=1)
+def _oauth_client(tenant_id: str, client_id: str, client_secret: str):
+    import msal
+
+    return msal.ConfidentialClientApplication(
+        client_id=client_id,
+        authority=f"https://login.microsoftonline.com/{tenant_id}",
+        client_credential=client_secret,
+    )
+
+
+def _get_oauth_access_token() -> str:
+    tenant_id = app_settings.EMAIL_OAUTH_TENANT_ID.strip()
+    client_id = app_settings.EMAIL_OAUTH_CLIENT_ID.strip()
+    client_secret = app_settings.EMAIL_OAUTH_CLIENT_SECRET
+
+    if not tenant_id or not client_id or not client_secret:
+        raise SendError("Microsoft OAuth2 credentials are not fully configured.")
+
+    try:
+        result = _oauth_client(
+            tenant_id, client_id, client_secret
+        ).acquire_token_for_client(
+            scopes=["https://outlook.office365.com/.default"]
+        )
+    except Exception as exc:
+        logger.error("Microsoft OAuth2 token request failed: %s", type(exc).__name__)
+        raise SendError("Microsoft OAuth2 token request failed. Check the Entra app configuration.") from None
+
+    token = result.get("access_token")
+    if not token:
+        logger.error("Microsoft OAuth2 token request failed. Error code: %s", result.get("error", "unknown"))
+        raise SendError(
+            "Microsoft OAuth2 token request failed. Verify the app credentials and SMTP.SendAsApp permission."
+        )
+
+    return token
 
 
 def queue(db: Session, to: str, subject: str, html: str, text: Optional[str] = None, *, cc: Optional[str] = None,
@@ -74,16 +113,30 @@ def queue_for_users(db: Session, user_ids: Iterable[Optional[int]], toggle: str,
         count += 1
     return count
 
-
 def sanitize_error(exc: BaseException, settings) -> str:
     text = f"{type(exc).__name__}: {exc}"
+
     password = getattr(settings, "password", None)
     if password:
         text = text.replace(password, "***")
+
     if isinstance(exc, smtplib.SMTPAuthenticationError):
-        text += (" - check the username and password, and that SMTP AUTH is enabled for this mailbox "
-                 "in the Microsoft 365 admin center.")
+        auth_mode = app_settings.EMAIL_SMTP_AUTH_MODE.strip().upper()
+
+        if auth_mode == "OAUTH2":
+            text += (
+                " - Check Microsoft Entra SMTP.SendAsApp permission, "
+                "Exchange service principal, mailbox permissions, "
+                "and SMTP AUTH configuration."
+            )
+        else:
+            text += (
+                " - Check the username and password, and that SMTP AUTH "
+                "is enabled for this mailbox in Microsoft 365."
+            )
+
     return text[:MAX_ERROR]
+
 
 
 def _sender(settings) -> str:
@@ -110,25 +163,53 @@ def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, 
     return mime
 
 
+
 def smtp_send(settings, mime: MimeMessage) -> None:
     timeout = app_settings.EMAIL_SMTP_TIMEOUT_SECONDS
     host, port = settings.host, int(settings.port)
+    auth_mode = app_settings.EMAIL_SMTP_AUTH_MODE.strip().upper()
+
+    if auth_mode not in ("OAUTH2", "PASSWORD"):
+        raise SendError("Unsupported SMTP authentication mode.")
+
+    if auth_mode == "OAUTH2" and not settings.username:
+        raise SendError("Set the SMTP username to erpsupport@staunchtec.com in Email Settings.")
+
     if settings.security == SECURITY_SSL:
-        smtp = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context())
+        smtp = smtplib.SMTP_SSL(
+            host, port, timeout=timeout,
+            context=ssl.create_default_context()
+        )
     else:
         smtp = smtplib.SMTP(host, port, timeout=timeout)
+
     try:
         smtp.ehlo()
+
         if settings.security == SECURITY_STARTTLS:
             smtp.starttls(context=ssl.create_default_context())
             smtp.ehlo()
-        if settings.username and settings.password:
+
+        if auth_mode == "OAUTH2":
+            access_token = _get_oauth_access_token()
+            auth_string = (
+                f"user={settings.username}\x01"
+                f"auth=Bearer {access_token}\x01\x01"
+            )
+            smtp.auth(
+                "XOAUTH2",
+                lambda challenge=None: auth_string,
+                initial_response_ok=True,
+            )
+        elif settings.username and settings.password:
             smtp.login(settings.username, settings.password)
+
         smtp.send_message(mime)
+
     finally:
         try:
             smtp.quit()
-        except Exception:  # noqa: BLE001 - the connection may already be gone
+        except Exception:  # noqa: BLE001 - connection may already be gone
             pass
 
 

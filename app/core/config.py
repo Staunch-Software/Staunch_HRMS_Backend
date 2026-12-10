@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     # Background outbox sender and the daily reminder / summary emails.
     EMAIL_JOBS_ENABLED: bool = True
     EMAIL_SMTP_TIMEOUT_SECONDS: float = 20.0
+    EMAIL_SMTP_AUTH_MODE: str = "PASSWORD"
+    EMAIL_OAUTH_TENANT_ID: str = ""
+    EMAIL_OAUTH_CLIENT_ID: str = ""
+    EMAIL_OAUTH_CLIENT_SECRET: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:
