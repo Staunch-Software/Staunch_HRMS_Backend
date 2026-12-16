@@ -25,7 +25,7 @@ from typing import Optional
 import httpx
 
 from app.core.config import Settings, settings as default_settings
-from app.services.icici_api import encryption, error_codes
+from app.services.icici_api import encryption, error_codes, keys
 from app.services.icici_api.exceptions import (
     ICICIBulkPaymentError,
     ICICIConfigurationError,
@@ -97,9 +97,10 @@ class ICICIClient:
                 "ICICI API credentials not configured — missing: " + ", ".join(missing) + ". "
                 "Obtain these from your ICICI relationship manager and set them in backend/.env."
             )
-        if self._settings.ICICI_ENCRYPTION_ENABLED and not self._settings.ICICI_RSA_PUBLIC_KEY_PEM:
+        if self._settings.ICICI_ENCRYPTION_ENABLED and not keys.bank_certificate(self._settings):
             raise ICICIConfigurationError(
-                "ICICI_ENCRYPTION_ENABLED is True but ICICI_RSA_PUBLIC_KEY_PEM is not set."
+                "ICICI_ENCRYPTION_ENABLED is True but ICICI's certificate is not set "
+                "(ICICI_BANK_CERT_PATH or ICICI_RSA_PUBLIC_KEY_PEM)."
             )
 
     # --- encryption plumbing --------------------------------------------
@@ -109,7 +110,7 @@ class ICICIClient:
             return body
         return encryption.build_encrypted_request(
             body,
-            self._settings.ICICI_RSA_PUBLIC_KEY_PEM.encode("utf-8"),
+            keys.bank_certificate(self._settings),
             service,
         )
 
@@ -120,12 +121,13 @@ class ICICIClient:
             # Some failure responses are documented as plain JSON even when
             # the success path is encrypted — don't force-decrypt those.
             return data
-        if not self._settings.ICICI_RSA_PRIVATE_KEY_PEM:
+        private_key = keys.client_private_key(self._settings)
+        if not private_key:
             raise ICICIConfigurationError(
-                "ICICI_ENCRYPTION_ENABLED is True but ICICI_RSA_PRIVATE_KEY_PEM is not set — cannot "
-                "decrypt the response."
+                "ICICI_ENCRYPTION_ENABLED is True but our private key is not set "
+                "(ICICI_CLIENT_PRIVATE_KEY_PATH or ICICI_RSA_PRIVATE_KEY_PEM) — cannot decrypt the response."
             )
-        return encryption.decrypt_response(data, self._settings.ICICI_RSA_PRIVATE_KEY_PEM.encode("utf-8"))
+        return encryption.decrypt_response(data, private_key)
 
     def _headers(self, x_priority: Optional[str] = None) -> dict:
         headers = {"apikey": self._settings.ICICI_API_KEY}

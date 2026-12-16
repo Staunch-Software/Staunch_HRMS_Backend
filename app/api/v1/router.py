@@ -18,6 +18,7 @@ from app.api.v1 import (
     employees,
     final_settlements,
     icici_bulk,
+    icici_callback,
     leave_admin,
     me,
     me_leave,
@@ -90,6 +91,7 @@ HR_ROUTERS = (
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
+api_router.include_router(icici_callback.router)
 api_router.include_router(me.router)
 api_router.include_router(me_leave.router)
 api_router.include_router(me_wfh.router)

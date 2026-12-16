@@ -64,6 +64,17 @@ class Settings(BaseSettings):
     # onboarding — not available yet.
     ICICI_RSA_PUBLIC_KEY_PEM: str = ""
     ICICI_RSA_PRIVATE_KEY_PEM: str = ""
+    # The same keys as files instead (easier than multi-line PEM in .env):
+    # ICICI_BANK_CERT_PATH = the certificate ICICI sends (.cer, PEM or DER);
+    # ICICI_CLIENT_PRIVATE_KEY_PATH = our 4096-bit private key (never shared).
+    # A *_PEM value wins over its path. See docs/icici/onboarding.md.
+    ICICI_BANK_CERT_PATH: str = ""
+    ICICI_CLIENT_PRIVATE_KEY_PATH: str = ""
+    # Callback ICICI posts payment results to: POST /api/v1/icici/callback/<token>.
+    # Blank token = callback switched off (404). ICICI_CALLBACK_ALLOWED_IPS is
+    # a comma-separated list of ICICI source IPs; blank accepts any address.
+    ICICI_CALLBACK_TOKEN: str = ""
+    ICICI_CALLBACK_ALLOWED_IPS: str = ""
 
     # --- Matrix COSEC (vyom) attendance API ---------------------------------
     MATRIX_API_BASE_URL: str = "https://staunchtec.matrixvyom.com/api.svc/v2/event-ta-date"

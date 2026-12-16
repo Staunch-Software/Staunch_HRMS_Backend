@@ -38,6 +38,7 @@ import json
 import os
 from typing import Optional
 
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, padding as sym_padding, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -64,8 +65,27 @@ def _asym_padding_for(oaep_hashing_algorithm: str):
     raise ValueError(f"Unsupported oaepHashingAlgorithm '{oaep_hashing_algorithm}' — ICICI documents only NONE or SHA1.")
 
 
+def load_public_key(data: bytes):
+    """ICICI's key as they send it: a certificate (.cer) or a bare public
+    key, PEM or DER."""
+    if b"-----BEGIN CERTIFICATE-----" in data:
+        return x509.load_pem_x509_certificate(data).public_key()
+    if b"-----BEGIN" in data:
+        return serialization.load_pem_public_key(data)
+    try:
+        return x509.load_der_x509_certificate(data).public_key()
+    except ValueError:
+        return serialization.load_der_public_key(data)
+
+
+def load_private_key(data: bytes, password: Optional[bytes] = None):
+    if b"-----BEGIN" in data:
+        return serialization.load_pem_private_key(data, password=password)
+    return serialization.load_der_private_key(data, password=password)
+
+
 def rsa_encrypt_session_key(session_key: bytes, public_key_pem: bytes, oaep_hashing_algorithm: str = "NONE") -> bytes:
-    public_key = serialization.load_pem_public_key(public_key_pem)
+    public_key = load_public_key(public_key_pem)
     return public_key.encrypt(session_key, _asym_padding_for(oaep_hashing_algorithm))
 
 
@@ -75,7 +95,7 @@ def rsa_decrypt_session_key(
     oaep_hashing_algorithm: str = "NONE",
     private_key_password: Optional[bytes] = None,
 ) -> bytes:
-    private_key = serialization.load_pem_private_key(private_key_pem, password=private_key_password)
+    private_key = load_private_key(private_key_pem, password=private_key_password)
     return private_key.decrypt(encrypted_key, _asym_padding_for(oaep_hashing_algorithm))
 
 
