@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
 
+from app.core import tenancy
 from app.core.config import settings
 
 from .api import Access, Db
@@ -56,7 +57,7 @@ def channels(db, job):
 def channel_read(row, tenant, job):
     path = f"/careers/{tenant.slug}/{job.slug}?source={row.tracking_key}"
     return dict(channel=row.channel, desired=row.desired, confirmed=row.confirmed, version=row.version,
-                updated=row.updated_at, external_id=row.external_id, url=row.external_url, share_url=settings.APP_BASE_URL.rstrip("/") + path)
+                updated=row.updated_at, external_id=row.external_id, url=row.external_url, share_url=tenancy.candidate_base_url().rstrip("/") + path)
 
 
 @router.get("/openings/{opening_id}/publication")

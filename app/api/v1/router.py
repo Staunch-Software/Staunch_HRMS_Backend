@@ -19,6 +19,7 @@ from app.api.v1 import (
     final_settlements,
     icici_bulk,
     icici_callback,
+    integrations,
     leave_admin,
     me,
     me_leave,
@@ -41,11 +42,13 @@ from app.api.v1 import (
     salary_advances,
     salary_components,
     salary_structure,
+    site,
     statutory,
     team_calendar,
     variable_inputs,
     wfh_admin,
 )
+from app.core.modules import require_module
 from app.core.security import require_hr
 from app.recruitment.routes import router as recruitment_router
 
@@ -85,23 +88,44 @@ HR_ROUTERS = (
     payslips,
     payslip_emails,
     email_settings,
+    integrations,
     team_calendar,
     salary_advances,
     final_settlements,
 )
 
+# Routers that belong to a module: 403 while the customer has it switched
+# off (provider console). Routers not listed here are always available.
+MODULE_OF = {
+    "payroll": (salary_components, pay_schedules, pay_groups, salary_structure, statutory, variable_inputs,
+                payroll_runs, payroll_run_uploads, payroll_import, disbursement, payroll_settings, payslips,
+                payslip_emails, salary_advances, final_settlements),
+    "leave": (leave_admin, wfh_admin, me_leave, me_wfh, team_calendar),
+    "attendance": (attendance, attendance_import, attendance_settings, attendance_monthly,
+                   mobile_attendance_admin, regularization_admin, me_regularization, me_mobile),
+    "icici": (icici_bulk, icici_callback),
+}
+_MODULE_BY_ROUTER = {module.__name__: name for name, modules in MODULE_OF.items() for module in modules}
+
+
+def _deps(module, *extra):
+    name = _MODULE_BY_ROUTER.get(module.__name__)
+    return [*extra, *([Depends(require_module(name))] if name else [])]
+
+
 api_router = APIRouter()
 api_router.include_router(auth.router)
-api_router.include_router(recruitment_router)
-api_router.include_router(icici_callback.router)
+api_router.include_router(site.router)
+api_router.include_router(recruitment_router, dependencies=[Depends(require_module("recruitment"))])
+api_router.include_router(icici_callback.router, dependencies=_deps(icici_callback))
 api_router.include_router(me.router)
-api_router.include_router(me_leave.router)
-api_router.include_router(me_wfh.router)
-api_router.include_router(me_regularization.router)
-api_router.include_router(me_mobile.router)
-api_router.include_router(payslips.me_router)
-api_router.include_router(team_calendar.me_router)
-api_router.include_router(salary_advances.me_router)
+api_router.include_router(me_leave.router, dependencies=_deps(me_leave))
+api_router.include_router(me_wfh.router, dependencies=_deps(me_wfh))
+api_router.include_router(me_regularization.router, dependencies=_deps(me_regularization))
+api_router.include_router(me_mobile.router, dependencies=_deps(me_mobile))
+api_router.include_router(payslips.me_router, dependencies=_deps(payslips))
+api_router.include_router(team_calendar.me_router, dependencies=_deps(team_calendar))
+api_router.include_router(salary_advances.me_router, dependencies=_deps(salary_advances))
 api_router.include_router(notifications.router)
 for module in HR_ROUTERS:
-    api_router.include_router(module.router, dependencies=[Depends(require_hr)])
+    api_router.include_router(module.router, dependencies=_deps(module, Depends(require_hr)))

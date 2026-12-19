@@ -26,6 +26,7 @@ from app.models.payroll_run import PayrollRun, PayrollRunLineItem  # noqa: F401
 from app.models.company_bank_config import CompanyBankConfig  # noqa: F401
 from app.models.disbursement import DisbursementBatch, DisbursementBatchItem  # noqa: F401
 from app.models.icici_callback import IciciCallback  # noqa: F401
+from app.models.integration import AttendanceIntegration, BankIntegration, OutlookIntegration
 from app.models.attendance import (  # noqa: F401
     AttendanceDaily,
     AttendanceDevice,
@@ -109,4 +110,7 @@ __all__ = [
     "FinalSettlementSettings",
     "EmailSettings",
     "EmailMessage",
+    "BankIntegration",
+    "AttendanceIntegration",
+    "OutlookIntegration",
 ]

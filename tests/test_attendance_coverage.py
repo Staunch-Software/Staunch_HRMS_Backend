@@ -162,7 +162,7 @@ def test_sync_status_api_and_dashboard(client, db_session):
 def test_catch_up_api(client, db_session, monkeypatch):
     fake = FakeMatrix()
     from app.services.attendance import sync as sync_module
-    monkeypatch.setattr(sync_module, "MatrixClient", lambda: fake.client())
+    monkeypatch.setattr(sync_module, "MatrixClient", lambda **_: fake.client())
     nightly(db_session, date.today() - timedelta(days=5))
     resp = client.post(f"{API}/attendance/sync/catch-up")
     assert resp.status_code == 200, resp.text

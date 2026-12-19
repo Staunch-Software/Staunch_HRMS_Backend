@@ -23,7 +23,7 @@ def fake_matrix(monkeypatch):
             rec("STEMP0050", "29/10/2026 10:00:00", "0", "New Office"),
         ]
     })
-    monkeypatch.setattr(sync_module, "MatrixClient", lambda: fake.client())
+    monkeypatch.setattr(sync_module, "MatrixClient", lambda **_: fake.client())
     return fake
 
 

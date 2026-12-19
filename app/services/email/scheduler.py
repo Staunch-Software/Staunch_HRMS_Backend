@@ -43,12 +43,18 @@ def run_tick() -> None:
         db.close()
 
 
+def run_tick_all_customers() -> None:
+    from app.core.jobs import run_for_customers
+
+    run_for_customers("email_tick", run_tick)
+
+
 def start_email_scheduler() -> Optional[BackgroundScheduler]:
     global _scheduler
     if not settings.EMAIL_JOBS_ENABLED or _scheduler is not None:
         return _scheduler
     scheduler = BackgroundScheduler(daemon=True)
-    scheduler.add_job(run_tick, IntervalTrigger(seconds=INTERVAL_SECONDS), id=JOB_ID, replace_existing=True,
+    scheduler.add_job(run_tick_all_customers, IntervalTrigger(seconds=INTERVAL_SECONDS), id=JOB_ID, replace_existing=True,
                       max_instances=1, coalesce=True, misfire_grace_time=INTERVAL_SECONDS)
     scheduler.start()
     _scheduler = scheduler

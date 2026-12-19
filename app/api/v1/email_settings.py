@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.config import settings as app_settings
+from app.core.tenancy import public_base_url
 from app.core.db import get_db
 from app.core.security import require_hr
 from app.models.email import MESSAGE_STATUSES, STATUS_FAILED, EmailMessage
@@ -34,7 +34,7 @@ def _read(row) -> EmailSettingsRead:
     data = EmailSettingsFields.model_validate(
         {k: getattr(row, k) for k in EmailSettingsFields.model_fields}).model_dump()
     return EmailSettingsRead(
-        **data, has_password=bool(row.password), app_base_url=app_settings.APP_BASE_URL,
+        **data, has_password=bool(row.password), app_base_url=public_base_url(),
         last_manager_reminder_on=row.last_manager_reminder_on.isoformat() if row.last_manager_reminder_on else None,
         last_hr_summary_on=row.last_hr_summary_on.isoformat() if row.last_hr_summary_on else None,
         updated_at=row.updated_at,

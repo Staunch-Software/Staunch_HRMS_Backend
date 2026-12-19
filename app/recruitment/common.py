@@ -7,6 +7,7 @@ from html import escape
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core import tenancy
 from app.core.config import settings
 from app.core.crypto import decrypt_bytes
 from app.models.email import EmailMessage
@@ -42,8 +43,24 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def lookup_secret() -> str:
+    """Secret for lookup keys and link/code hashes. Multi mode: the current
+    customer's oldest data key, which stays the same when keys are rotated.
+    The original installation (the customer using the .env integrations)
+    keeps FIELD_ENCRYPTION_KEY, so keys stored before the move keep matching."""
+    if tenancy.is_multi_tenant():
+        tenant = tenancy.require_tenant()
+        if tenant.env_integrations and settings.FIELD_ENCRYPTION_KEY:
+            return settings.FIELD_ENCRYPTION_KEY
+        keys = tenant.data_keys
+        if not keys:
+            raise RuntimeError("This customer has no data key.")
+        return keys[-1]
+    return settings.FIELD_ENCRYPTION_KEY
+
+
 def keyed(value):
-    return hmac.new(settings.FIELD_ENCRYPTION_KEY.encode(), value.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(lookup_secret().encode(), value.encode(), hashlib.sha256).hexdigest()
 
 
 def lock_company(db, tenant_id):

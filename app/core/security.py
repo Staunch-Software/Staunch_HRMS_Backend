@@ -3,12 +3,13 @@ import string
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
+from app.core import tenancy
 from app.core.config import settings
 from app.core.db import get_db
 from app.models.user import ROLE_EMPLOYEE, ROLE_HR, AdminUser
@@ -32,7 +33,9 @@ def create_access_token(
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     to_encode = {**(extra_claims or {}), "sub": subject, "exp": expire}
-    return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    if tenancy.is_multi_tenant():
+        to_encode["tid"] = tenancy.require_tenant().slug
+    return jwt.encode(to_encode, tenancy.jwt_signing_key(), algorithm=settings.JWT_ALGORITHM)
 
 
 def _credentials_exception() -> HTTPException:
@@ -45,10 +48,12 @@ def _credentials_exception() -> HTTPException:
 
 def decode_token_claims(token: str) -> dict:
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-    except JWTError:
+        payload = jwt.decode(token, tenancy.jwt_signing_key(), algorithms=[settings.JWT_ALGORITHM])
+    except (JWTError, tenancy.NoTenantError):
         raise _credentials_exception()
     if payload.get("sub") is None:
+        raise _credentials_exception()
+    if tenancy.is_multi_tenant() and payload.get("tid") != tenancy.require_tenant().slug:
         raise _credentials_exception()
     return payload
 
@@ -174,10 +179,35 @@ def login_block_reason(user: AdminUser) -> Optional[str]:
     return None
 
 
-def user_from_token(db: Session, token: str) -> AdminUser:
+def _support_user(db: Session, claims: dict) -> AdminUser:
+    """A Staunch support session (provider console). Valid only in multi
+    mode, for the login staunch.support, while its grant is active."""
+    from app.control import support
+
+    if not tenancy.is_multi_tenant() or claims.get("sub") != support.SUPPORT_USERNAME:
+        raise _credentials_exception()
+    if not support.grant_is_valid(int(claims["sga"])):
+        raise _credentials_exception()
+    user = db.query(AdminUser).filter(AdminUser.username == support.SUPPORT_USERNAME).first()
+    if user is None or int(claims.get("tv") or 0) != (user.token_version or 0):
+        raise _credentials_exception()
+    user.support_session = {"staff": claims.get("stf"), "read_only": bool(claims.get("ro", True)),
+                            "expires_at": datetime.fromtimestamp(int(claims["exp"]), tz=timezone.utc)}
+    return user
+
+
+def user_from_token(db: Session, token: str, method: Optional[str] = None) -> AdminUser:
     """The login a session token belongs to; 401 when the token is invalid,
-    revoked (token_version moved on), or the login is disabled or blocked."""
+    revoked (token_version moved on), or the login is disabled or blocked.
+    `method`: the HTTP method, so read-only support sessions can be refused
+    anything that changes data."""
     claims = decode_token_claims(token)
+    if claims.get("sga") is not None:
+        user = _support_user(db, claims)
+        if user.support_session["read_only"] and method and method.upper() not in ("GET", "HEAD", "OPTIONS"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Staunch support access is read-only.")
+        return user
     user = db.query(AdminUser).filter(AdminUser.username == claims["sub"]).first()
     if user is None or not user.is_active or login_block_reason(user):
         raise _credentials_exception()
@@ -187,9 +217,9 @@ def user_from_token(db: Session, token: str) -> AdminUser:
 
 
 def get_current_user(
-    token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
+    request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
 ) -> AdminUser:
-    return user_from_token(db, token)
+    return user_from_token(db, token, request.method)
 
 
 def client_ip(request) -> Optional[str]:

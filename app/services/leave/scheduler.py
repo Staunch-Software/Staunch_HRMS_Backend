@@ -52,10 +52,16 @@ def run_monthly_credit(today: Optional[date] = None) -> Optional[dict]:
         db.close()
 
 
+def run_monthly_credit_all_customers() -> None:
+    from app.core.jobs import run_for_customers
+
+    run_for_customers("leave_monthly_credit", run_monthly_credit)
+
+
 def build_scheduler() -> BackgroundScheduler:
     scheduler = BackgroundScheduler(daemon=True)
     scheduler.add_job(
-        run_monthly_credit,
+        run_monthly_credit_all_customers,
         CronTrigger(**TRIGGER),
         id=JOB_ID,
         replace_existing=True,

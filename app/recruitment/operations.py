@@ -369,4 +369,7 @@ def run(*, maintenance=True, deliveries=True):
 
 
 if __name__ == "__main__":
-    run()
+    # External scheduling: one run for every customer with Recruitment on.
+    from app.recruitment.scheduler import tick_all_customers
+    tick_all_customers(daily=True)
+    tick_all_customers(daily=False)

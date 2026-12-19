@@ -7,7 +7,9 @@ from cryptography.fernet import Fernet
 from sqlalchemy import select, text
 
 from app.core.config import settings
+from app.core import tenancy
 from app.core.db import SessionLocal
+from app.recruitment.cli import add_customer_argument, customer_context
 from app.models.email import SECURITY_SSL, SECURITY_STARTTLS
 from app.models.org import WorkLocation
 from app.models.pay_group import PayGroup
@@ -20,18 +22,26 @@ from .records import CompanySettings
 
 def checks(db, slug, *, external_jobs=False):
     origin = urlsplit(settings.APP_BASE_URL)
+    if tenancy.is_multi_tenant():
+        # Links use the customer's own host name; keys come from the control database.
+        origin = urlsplit("https://" + (tenancy.require_tenant().primary_host or ""))
     yield "HTTPS application origin", bool(origin.scheme == "https" and origin.hostname and not origin.username
                                             and not origin.password and not origin.query and not origin.fragment
                                             and origin.path in ("", "/"))
     yield "Production signing key configured", len(settings.JWT_SECRET_KEY) >= 32
     try:
-        Fernet(settings.FIELD_ENCRYPTION_KEY.encode("ascii"))
-        valid_key = settings.FIELD_ENCRYPTION_KEY != "c3RhdW5jaC1ocm1zLXRlc3Qta2V5LW5vdC00LXByb2Q="
-    except (TypeError, ValueError):
+        from .common import lookup_secret
+        key = lookup_secret()
+        Fernet(key.encode("ascii"))
+        valid_key = key != "c3RhdW5jaC1ocm1zLXRlc3Qta2V5LW5vdC00LXByb2Q="
+    except (TypeError, ValueError, RuntimeError):
         valid_key = False
     yield "Field key configured and distinct from the fixture key", valid_key
     index = Path(settings.RECRUITMENT_WEB_INDEX)
     yield "Built careers index", index.is_file() and '<div id="root">' in index.read_text(encoding="utf-8")
+    if tenancy.is_multi_tenant() and tenancy.require_tenant().careers_hosts:
+        index = Path(settings.RECRUITMENT_CANDIDATE_WEB_INDEX)
+        yield "Built candidate portal index", index.is_file() and '<div id="root">' in index.read_text(encoding="utf-8")
     yield "Production database engine", db.get_bind().dialect.name == "postgresql"
     yield "Recruitment worker configured once", bool(settings.RECRUITMENT_JOBS_ENABLED) != external_jobs
     yield "Mail worker enabled", bool(settings.EMAIL_JOBS_ENABLED)
@@ -60,10 +70,11 @@ def main():
     parser.add_argument("slug")
     parser.add_argument("--external-jobs", action="store_true",
                         help="An external scheduler runs the Recruitment worker.")
+    add_customer_argument(parser)
     args = parser.parse_args()
     failed = False
     try:
-        with SessionLocal() as db:
+        with customer_context(parser, args), SessionLocal() as db:
             if db.get_bind().dialect.name == "postgresql":
                 db.execute(text("SET TRANSACTION READ ONLY"))
             for label, ok in checks(db, args.slug, external_jobs=args.external_jobs):

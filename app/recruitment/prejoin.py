@@ -10,6 +10,7 @@ from fastapi import APIRouter, Form, Header, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from app.core import tenancy
 from app.core.config import settings
 from .public_routes import PublicRoute
 from .api import Access, Db
@@ -55,7 +56,7 @@ def issue(db, tenant, person, row):
     row.token_hash = digest(token)
     row.expires_at = now() + timedelta(days=company_config(db, tenant.id).link_days)
     send(db, tenant.id, person, "Complete your pre-joining details",
-         f"Open your personal link to continue.\n{settings.APP_BASE_URL.rstrip('/')}/prejoin#{token}",
+         f"Open your personal link to continue.\n{tenancy.candidate_base_url().rstrip('/')}/prejoin#{token}",
          deadline=row.expires_at, guard=[row.id, row.token_hash, None])
 
 

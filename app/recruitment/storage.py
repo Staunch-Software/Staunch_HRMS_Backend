@@ -9,6 +9,7 @@ import time
 
 from sqlalchemy import event, select
 
+from app.core import tenancy
 from app.core.config import settings
 from app.core.crypto import decrypt_bytes, encrypt_bytes
 from .common import require
@@ -19,9 +20,14 @@ def directory(tenant_id):
     config = settings.RECRUITMENT_PRIVATE_ROOT
     require(config and Path(config).is_absolute(), "Private document storage is unavailable.", 503)
     root = Path(config).resolve()
-    public = Path(settings.RECRUITMENT_WEB_INDEX).resolve().parent
-    require(root != public and public not in root.parents, "Private storage cannot be in the web root.", 503)
-    folder = root / "recruitment" / str(int(tenant_id))
+    for index in (settings.RECRUITMENT_WEB_INDEX, settings.RECRUITMENT_CANDIDATE_WEB_INDEX):
+        public = Path(index).resolve().parent
+        require(root != public and public not in root.parents, "Private storage cannot be in the web root.", 503)
+    # Company numbers restart at 1 in every customer database, so in multi
+    # mode each customer has its own folder; one customer's cleanup must never
+    # see (and delete) another customer's files.
+    base = root / "customers" / tenancy.require_tenant().slug if tenancy.is_multi_tenant() else root
+    folder = base / "recruitment" / str(int(tenant_id))
     require(folder.resolve() == folder, "Invalid private document directory.", 503)
     return folder
 

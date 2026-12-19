@@ -4,15 +4,17 @@ import re
 from urllib.parse import urlsplit
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
+
+from app.core import tenancy
 
 from .public_routes import PublicRoute
 from .api import Db
 from .common import company_config, digest, finish, found, lock_company, now, require, send, utc
 from . import captcha
-from .files import limit, upload
+from .files import allowed as within_limit, limit, upload
 from .intake import Entry, Person, ingest
 from .models import Opening, OpeningVersion, RecruitmentTenant
 from .records import Candidate, CompanySettings, FormVersion, Posting, Publication, Submission
@@ -82,12 +84,47 @@ def query(tenant):
         .order_by(Publication.published_at.desc()))
 
 
+def active_sites(db):
+    return db.scalars(select(RecruitmentTenant.slug).join(CompanySettings).where(
+        RecruitmentTenant.enabled.is_(True), CompanySettings.active.is_(True)).order_by(RecruitmentTenant.slug)).all()
+
+
+def default_site(db, host):
+    """The careers site for a host: one bound to it, else (customer hosts in
+    multi mode) the customer's only active site."""
+    bound = db.scalar(select(RecruitmentTenant.slug).join(CompanySettings).where(
+        RecruitmentTenant.enabled.is_(True), CompanySettings.active.is_(True),
+        CompanySettings.domain == host, CompanySettings.verified_until > now()))
+    if bound or not tenancy.is_multi_tenant():
+        return bound
+    sites = active_sites(db)
+    return sites[0] if len(sites) == 1 else None
+
+
 @public.get("/domain")
 def domain(request: Request, db: Db):
-    host = request.url.hostname
-    return {"slug": found(db.scalar(select(RecruitmentTenant.slug).join(CompanySettings).where(
-        RecruitmentTenant.enabled.is_(True), CompanySettings.active.is_(True),
-        CompanySettings.domain == host, CompanySettings.verified_until > now())))}
+    return {"slug": found(default_site(db, request.url.hostname))}
+
+
+@public.get("/brand")
+def brand(request: Request, db: Db):
+    """Name, logo and colour for the candidate portal's header."""
+    from app.services.payroll_settings import payslip_settings
+    slug = default_site(db, request.url.hostname)
+    color = None
+    if slug:
+        company = db.scalar(select(RecruitmentTenant).where(RecruitmentTenant.slug == slug))
+        color = company_config(db, company.id).color
+    name = (tenancy.current_tenant().name if tenancy.is_multi_tenant() else "") or payslip_settings(db).company_name
+    return {"company": name, "slug": slug, "color": color, "logo_url": "/public/careers/logo"}
+
+
+@public.get("/logo")
+def logo(db: Db):
+    from app.services.payroll_settings import payslip_settings
+    from app.services.payslip.render import logo_bytes
+    data, mime = logo_bytes(payslip_settings(db))
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "public, max-age=3600"})
 
 
 def check_domain(slug: str, request: Request, db: Db):
@@ -158,8 +195,10 @@ def apply(slug: str, job_slug: str, request: Request, db: Db, resume: UploadFile
                    notice=config.version, extra=dict(answers=data.answers, notice=config.config["privacy"],
                        first_touch=first_touch, last_touch=last_touch))
     upload(db, resume, tenant.id, "Resume", submission_id=event.id)
-    if event.status == "LINKED":
-        send(db, tenant.id, db.get(Candidate, event.candidate_id), "Application received",
+    candidate = db.get(Candidate, event.candidate_id) if event.status == "LINKED" else None
+    # At most three confirmations an hour to one address, however many forms are sent.
+    if candidate and within_limit(db, "apply-mail:" + (candidate.email_key or str(candidate.id)), 3, 3600):
+        send(db, tenant.id, candidate, "Application received",
              f"Thank you for applying for {version.title} at {tenant.name}. Reference {reference}.")
     else:
         from .common import queue_dispatch

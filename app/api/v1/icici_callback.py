@@ -13,7 +13,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.tenancy import integration_settings
 from app.core.db import get_db
 from app.services.icici_api import callbacks
 
@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["icici-callback"])
 
 
-def _check_token(token: str) -> None:
-    expected = settings.ICICI_CALLBACK_TOKEN or ""
+def _check_token(token: str, db: Session) -> None:
+    expected = integration_settings(db).ICICI_CALLBACK_TOKEN or ""
     if not expected or not hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=404, detail="Not Found")
 
@@ -42,14 +42,15 @@ def _source_ip(request: Request) -> str:
 
 
 @router.get("/icici/callback/{token}", include_in_schema=False)
-def callback_ping(token: str):
-    _check_token(token)
+def callback_ping(token: str, db: Session = Depends(get_db)):
+    _check_token(token, db)
     return {"status": "ok"}
 
 
 @router.post("/icici/callback/{token}", include_in_schema=False)
 async def receive_callback(token: str, request: Request, db: Session = Depends(get_db)):
-    _check_token(token)
+    _check_token(token, db)
+    settings = integration_settings(db)
     source_ip = _source_ip(request)
     if not callbacks.ip_allowed(source_ip, settings):
         logger.warning("ICICI callback refused from %s (not in ICICI_CALLBACK_ALLOWED_IPS)", source_ip)

@@ -64,6 +64,22 @@ def limit(db, key, maximum, seconds):
     raise HTTPException(429, "Please try again later.")
 
 
+def allowed(db, key, maximum, seconds) -> bool:
+    """Like limit(), but answers False instead of refusing the request."""
+    identity = keyed(key)
+    row = db.scalar(select(RateLimit).where(RateLimit.key == identity).with_for_update())
+    if not row:
+        row = RateLimit(key=identity, started=now(), count=0)
+        db.add(row)
+    if utc(row.started) + timedelta(seconds=seconds) <= now():
+        row.started, row.count = now(), 0
+    if row.count >= maximum:
+        return False
+    row.count += 1
+    db.flush()
+    return True
+
+
 def archive_check(content, member):
     require(0 < len(content) <= 10 * 1024 * 1024, "Office files must be at most 10 MB.", 422)
     try:

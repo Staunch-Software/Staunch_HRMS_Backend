@@ -24,7 +24,8 @@ from typing import Optional
 
 import httpx
 
-from app.core.config import Settings, settings as default_settings
+from app.core.config import Settings
+from app.core.tenancy import integration_settings
 from app.services.icici_api import encryption, error_codes, keys
 from app.services.icici_api.exceptions import (
     ICICIBulkPaymentError,
@@ -76,7 +77,7 @@ def missing_config_fields(settings: Settings) -> list[str]:
 
 class ICICIClient:
     def __init__(self, settings: Optional[Settings] = None, transport: Optional[httpx.BaseTransport] = None):
-        self._settings = settings or default_settings
+        self._settings = settings or integration_settings()
         self._http = httpx.Client(base_url=self._settings.ICICI_BASE_URL, timeout=30.0, transport=transport)
 
     def close(self) -> None:

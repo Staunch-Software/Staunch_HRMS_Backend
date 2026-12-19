@@ -159,7 +159,8 @@ def test_opt_in_jobs(monkeypatch):
         assert {j.id for j in running.get_jobs()} == {"recruitment_daily", "recruitment_delivery"}
         assert all(j.max_instances == 1 for j in running.get_jobs())
     finally:
-        running.shutdown()
+        scheduler.shutdown()
+    assert not running.running
 
 
 def test_one_failed_company_does_not_block_next(company, db_session, monkeypatch, seeded_admin):

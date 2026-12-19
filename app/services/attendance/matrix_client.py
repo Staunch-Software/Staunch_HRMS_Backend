@@ -12,7 +12,7 @@ from typing import Optional
 
 import httpx
 
-from app.core.config import settings
+from app.core.tenancy import integration_settings
 from app.services.employee_code import normalize_employee_code
 
 EVENT_DATETIME_FORMAT = "%d/%m/%Y %H:%M:%S"
@@ -80,7 +80,9 @@ class MatrixClient:
         password: Optional[str] = None,
         timeout: Optional[float] = None,
         transport: Optional[httpx.BaseTransport] = None,
+        integrations=None,
     ):
+        settings = integrations or integration_settings()
         self.base_url = base_url if base_url is not None else settings.MATRIX_API_BASE_URL
         self.username = username if username is not None else settings.MATRIX_API_USERNAME
         self.password = password if password is not None else settings.MATRIX_API_PASSWORD

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.db import SessionLocal
+from app.recruitment.cli import add_customer_argument, customer_context
 from app.models.approval_settings import CHAIN_HR_ONLY, CHAIN_MANAGER_HR
 from app.models.org import Department
 from app.recruitment.models import RecruitmentDepartment, RecruitmentMember, RecruitmentTenant
@@ -127,11 +128,12 @@ def main():
     parser.add_argument("--hr-approver", type=int)
     parser.add_argument("--manager-approver", type=int)
     parser.add_argument("--finance-approver", type=int)
+    add_customer_argument(parser)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args.slug) or len(args.slug) > 80:
         parser.error("Use a lowercase company URL slug with at most 80 characters.")
     try:
-        with SessionLocal() as db:
+        with customer_context(parser, args), SessionLocal() as db:
             tenant = configure(db, args)
             print(f"{tenant.name} ({tenant.slug}) {'enabled' if tenant.enabled else 'disabled'}.")
     except ValueError as exc:

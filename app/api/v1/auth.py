@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.control.support import SUPPORT_USERNAME
 from app.core.db import get_db
 from app.core.security import (
     MAX_FAILED_LOGINS,
@@ -60,7 +61,7 @@ LOCKED_STATUS = status.HTTP_423_LOCKED
 @router.post("/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     user = _find_login_user(db, payload.username)
-    if user is None:
+    if user is None or user.username == SUPPORT_USERNAME:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_LOGIN)
     ip = client_ip(request)
     minutes = locked_minutes_left(user)
@@ -115,6 +116,7 @@ def read_current_user(current_user: AdminUser = Depends(get_current_user), db: S
         has_reports=bool(employee) and has_team(db, employee.id),
         must_change_password=current_user.must_change_password,
         last_login_at=current_user.last_login_at,
+        support=getattr(current_user, "support_session", None),
     )
 
 

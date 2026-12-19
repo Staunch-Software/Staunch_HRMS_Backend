@@ -78,6 +78,29 @@ def run_startup_catchup() -> None:
         db.close()
 
 
+def _for_matrix_customers(job, name: str) -> None:
+    """Runs the job for every customer whose Matrix login is configured."""
+    from app.core.jobs import SKIPPED, run_for_customers
+    from app.core.tenancy import integration_settings
+
+    def guarded():
+        from app.core.db import SessionLocal
+
+        with SessionLocal() as db:
+            configured = bool(integration_settings(db).MATRIX_API_USERNAME)
+        return job() if configured else SKIPPED
+
+    run_for_customers(name, guarded)
+
+
+def run_scheduled_sync_all_customers() -> None:
+    _for_matrix_customers(run_scheduled_sync, "attendance_daily_sync")
+
+
+def run_startup_catchup_all_customers() -> None:
+    _for_matrix_customers(run_startup_catchup, "attendance_startup_catchup")
+
+
 def start_scheduler() -> Optional[BackgroundScheduler]:
     global _scheduler
     if not settings.ATTENDANCE_SYNC_ENABLED or _scheduler is not None:
@@ -85,7 +108,7 @@ def start_scheduler() -> Optional[BackgroundScheduler]:
     hour, minute = parse_sync_time(settings.ATTENDANCE_SYNC_TIME)
     scheduler = BackgroundScheduler(daemon=True)
     scheduler.add_job(
-        run_scheduled_sync,
+        run_scheduled_sync_all_customers,
         CronTrigger(hour=hour, minute=minute),
         id=JOB_ID,
         replace_existing=True,
@@ -94,7 +117,7 @@ def start_scheduler() -> Optional[BackgroundScheduler]:
         misfire_grace_time=3600,
     )
     scheduler.add_job(
-        run_startup_catchup,
+        run_startup_catchup_all_customers,
         DateTrigger(run_date=datetime.now() + timedelta(seconds=STARTUP_DELAY_SECONDS)),
         id=STARTUP_JOB_ID,
         replace_existing=True,

@@ -13,8 +13,10 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 
+from app.core import tenancy
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.recruitment.cli import add_customer_argument, customer_context
 from .api import Db
 from .careers import jobs
 from .common import finish, found, lock_company, log, now, require, utc
@@ -29,12 +31,26 @@ def resolve(db, host, slug):
         RecruitmentTenant.slug == slug, RecruitmentTenant.enabled.is_(True))))
     config = found(db.get(CompanySettings, company.id))
     require(config.active, "Site unavailable.", 404)
+    if tenancy.is_multi_tenant():
+        # The tenant middleware routes only this customer's verified host
+        # names here. A host bound to another careers site stays refused.
+        binding = db.scalar(select(CompanySettings).where(CompanySettings.domain == host))
+        require(host and (binding is None or binding.tenant_id == company.id), "Site unavailable.", 404)
+        return "https://" + host
     default = settings.APP_BASE_URL.rstrip("/")
     if host == urlsplit(default).hostname:
         return default
     require(host and host == config.domain and config.verified_until and utc(config.verified_until) > now(),
             "Unverified careers domain.", 404)
     return "https://" + host
+
+
+def web_index(host):
+    """The candidate build on a customer's careers host, the HR build elsewhere."""
+    tenant = tenancy.current_tenant() if tenancy.is_multi_tenant() else None
+    if tenant is not None and host in tenant.careers_hosts:
+        return settings.RECRUITMENT_CANDIDATE_WEB_INDEX
+    return settings.RECRUITMENT_WEB_INDEX
 
 
 @pages.get("/careers/{slug}/sitemap.xml")
@@ -52,7 +68,7 @@ def render(slug: str, request: Request, db: Db, job_slug: str | None = None):
     home = resolve(db, request.url.hostname, slug) + "/careers/" + slug
     site = jobs(slug, db, job_slug)
     company = site["company"]
-    index = Path(settings.RECRUITMENT_WEB_INDEX)
+    index = Path(web_index(request.url.hostname))
     require(index.is_file(), "Careers build is unavailable.", 503)
     template = index.read_text(encoding="utf-8")
     canonical = home
@@ -97,8 +113,9 @@ def main():
     parser.add_argument("slug")
     parser.add_argument("action", choices=["request", "verify", "remove"])
     parser.add_argument("--host")
+    add_customer_argument(parser)
     args = parser.parse_args()
-    with SessionLocal() as db:
+    with customer_context(parser, args), SessionLocal() as db:
         company = lock_company(db, db.scalar(select(RecruitmentTenant.id).where(RecruitmentTenant.slug == args.slug)))
         config = found(db.get(CompanySettings, company.id))
         if args.action == "request":

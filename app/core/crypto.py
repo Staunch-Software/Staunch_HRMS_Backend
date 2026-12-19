@@ -2,7 +2,9 @@
 
 Keys come from settings.FIELD_ENCRYPTION_KEY: a comma-separated list of
 Fernet keys, the first one primary. Older keys stay in the list only so
-values written under them can still be read (MultiFernet).
+values written under them can still be read (MultiFernet). In multi mode
+each customer has its own keys (app.core.tenancy); outside a customer
+context nothing can be encrypted or decrypted.
 """
 import hashlib
 import hmac
@@ -16,6 +18,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import Text
 from sqlalchemy.types import TypeDecorator
 
+from app.core import tenancy
 from app.core.config import settings
 
 PREFIX = "enc:v1:"
@@ -28,6 +31,13 @@ class EncryptionKeyError(RuntimeError):
 
 
 def _key_list() -> tuple[str, ...]:
+    if tenancy.is_multi_tenant():
+        tenant = tenancy.current_tenant()
+        if tenant is None:
+            raise EncryptionKeyError("No customer is selected, so encrypted data cannot be read or written.")
+        if not tenant.data_keys:
+            raise EncryptionKeyError(f"Customer '{tenant.slug}' has no data key in the control database.")
+        return tenant.data_keys
     keys = tuple(k.strip() for k in (settings.FIELD_ENCRYPTION_KEY or "").split(",") if k.strip())
     if not keys:
         raise EncryptionKeyError(
@@ -38,7 +48,7 @@ def _key_list() -> tuple[str, ...]:
     return keys
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=128)
 def _build(keys: tuple[str, ...]) -> tuple[MultiFernet, bytes]:
     try:
         fernet = MultiFernet([Fernet(k.encode("ascii")) for k in keys])

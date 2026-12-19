@@ -5,7 +5,7 @@ from typing import Iterable, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from app.core.config import settings as app_settings
+from app.core.tenancy import public_base_url
 from app.services.payroll_settings import payslip_settings
 
 ACCENT = "#2563eb"
@@ -16,7 +16,7 @@ def app_url(link: Optional[str]) -> Optional[str]:
         return None
     if link.startswith("http://") or link.startswith("https://"):
         return link
-    return app_settings.APP_BASE_URL.rstrip("/") + "/" + link.lstrip("/")
+    return public_base_url().rstrip("/") + "/" + link.lstrip("/")
 
 
 def company_name(db: Session) -> str:

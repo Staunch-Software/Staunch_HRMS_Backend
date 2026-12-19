@@ -13,6 +13,7 @@ from typing import Iterable, Optional
 from sqlalchemy.orm import Session
 
 from app.core.config import settings as app_settings
+from app.core.tenancy import integration_settings
 from app.models.email import (
     MAX_ATTEMPTS,
     SECURITY_SSL,
@@ -47,10 +48,10 @@ def _oauth_client(tenant_id: str, client_id: str, client_secret: str):
     )
 
 
-def _get_oauth_access_token() -> str:
-    tenant_id = app_settings.EMAIL_OAUTH_TENANT_ID.strip()
-    client_id = app_settings.EMAIL_OAUTH_CLIENT_ID.strip()
-    client_secret = app_settings.EMAIL_OAUTH_CLIENT_SECRET
+def _get_oauth_access_token(oauth) -> str:
+    tenant_id = oauth.EMAIL_OAUTH_TENANT_ID.strip()
+    client_id = oauth.EMAIL_OAUTH_CLIENT_ID.strip()
+    client_secret = oauth.EMAIL_OAUTH_CLIENT_SECRET
 
     if not tenant_id or not client_id or not client_secret:
         raise SendError("Microsoft OAuth2 credentials are not fully configured.")
@@ -164,10 +165,11 @@ def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, 
 
 
 
-def smtp_send(settings, mime: MimeMessage) -> None:
+def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
+    integrations = integrations or integration_settings()
     timeout = app_settings.EMAIL_SMTP_TIMEOUT_SECONDS
     host, port = settings.host, int(settings.port)
-    auth_mode = app_settings.EMAIL_SMTP_AUTH_MODE.strip().upper()
+    auth_mode = integrations.EMAIL_SMTP_AUTH_MODE.strip().upper()
 
     if auth_mode not in ("OAUTH2", "PASSWORD"):
         raise SendError("Unsupported SMTP authentication mode.")
@@ -191,7 +193,7 @@ def smtp_send(settings, mime: MimeMessage) -> None:
             smtp.ehlo()
 
         if auth_mode == "OAUTH2":
-            access_token = _get_oauth_access_token()
+            access_token = _get_oauth_access_token(integrations)
             auth_string = (
                 f"user={settings.username}\x01"
                 f"auth=Bearer {access_token}\x01\x01"
@@ -230,9 +232,9 @@ def deliver(db: Session, settings, message: EmailMessage) -> None:
         payload = resolve_email(db, message)
         if payload is None:
             raise SendError("Recruitment notification expired or revoked.")
-        smtp_send(settings, build_mime(settings, *payload))
+        smtp_send(settings, build_mime(settings, *payload), integration_settings(db))
         return
-    smtp_send(settings, build_mime(settings, message, _attachment(db, message)))
+    smtp_send(settings, build_mime(settings, message, _attachment(db, message)), integration_settings(db))
 
 
 def send_pending(db: Session, limit: int = BATCH_SIZE, now: Optional[datetime] = None) -> dict:

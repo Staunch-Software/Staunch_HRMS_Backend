@@ -236,7 +236,10 @@ def sync_attendance(
     than raised, and leaves punches/daily rows untouched."""
     if date_to < date_from:
         raise ValueError("date_to must be on or after date_from")
-    client = client or MatrixClient()
+    if client is None:
+        from app.core.tenancy import integration_settings
+
+        client = MatrixClient(integrations=integration_settings(db))
 
     with _sync_lock:
         run = AttendanceSyncRun(

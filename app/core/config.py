@@ -36,6 +36,61 @@ class Settings(BaseSettings):
 
     API_V1_PREFIX: str = "/api/v1"
 
+    # --- SaaS tenancy (see docs/saas/tenancy.md) ----------------------------
+    # "single": one company, DATABASE_URL and FIELD_ENCRYPTION_KEY as before.
+    # "multi": one database per customer, chosen by the request's host name
+    # from the control database; DATABASE_URL is then not used by requests.
+    TENANCY_MODE: str = "single"
+    CONTROL_DATABASE_URL: str = ""
+    # Comma-separated Fernet keys sealing each customer's database URL and data
+    # keys in the control database; the first seals new values.
+    TENANCY_MASTER_KEY: str = ""
+    TENANT_CACHE_SECONDS: int = 30
+    # Background jobs inside the web process (the old behaviour). Set False
+    # once the separate worker service (python -m app.worker) is installed.
+    RUN_JOBS_IN_WEB: bool = True
+    JOB_CONCURRENCY: int = 4
+    # Privileged Postgres login (CREATEDB, CREATEROLE) used only by the
+    # provisioning commands, never by the running app. A sqlite:///<folder>
+    # URL creates SQLite files there instead (local trials only).
+    PROVISIONING_DATABASE_URL: str = ""
+    # New customers get <code>.<TENANT_BASE_DOMAIN>, e.g. acme.staunchhrms.com.
+    TENANT_BASE_DOMAIN: str = ""
+    # New customers also get the candidate portal at
+    # <code>.<TENANT_CAREERS_BASE_DOMAIN>, e.g. acme.jobs.staunchhrms.com.
+    TENANT_CAREERS_BASE_DOMAIN: str = ""
+    # Days a customer stays in Deleting (data kept, export possible) before
+    # its database may be dropped.
+    TENANT_DELETION_GRACE_DAYS: int = 30
+    # Folder with pg_dump / pg_restore when they are not on PATH.
+    PG_BIN_DIR: str = ""
+    # Nightly encrypted backups by the worker (blank BACKUP_DIR = off). Each
+    # customer's dump is encrypted with its own data key; the control
+    # database's with TENANCY_MASTER_KEY. BACKUP_UPLOAD_COMMAND copies each
+    # file off the server, e.g.
+    #   az storage blob upload --auth-mode login --account-name X --container-name hrms-backups --file {file} --name {name}
+    BACKUP_DIR: str = ""
+    BACKUP_TIME: str = "01:30"
+    BACKUP_KEEP_DAILY: int = 30
+    BACKUP_KEEP_MONTHLY: int = 12
+    BACKUP_UPLOAD_COMMAND: str = ""
+    # Provider console (multi mode only). CONSOLE_HOSTS: comma-separated host
+    # names that serve /control-api/ (e.g. admin.hr.staunchtec.com); blank
+    # turns the console API off. SERVER_PUBLIC_IPS: the addresses a customer's
+    # own domain must resolve to before it is verified and routed.
+    CONSOLE_HOSTS: str = ""
+    CONSOLE_TOKEN_HOURS: int = 8
+    SUPPORT_ACCESS_MAX_HOURS: int = 4
+    SERVER_PUBLIC_IPS: str = ""
+    # Company-code lookup for the mobile app (multi mode only), served at
+    # /api/discover/<code> on DISCOVERY_HOSTS (e.g. app.staunchhrms.com);
+    # blank turns it off. DISCOVERY_API_URL builds the API address handed to
+    # the app from the customer's primary host name. Callers that try more
+    # than DISCOVERY_FAILURE_LIMIT unknown codes in 10 minutes are refused.
+    DISCOVERY_HOSTS: str = ""
+    DISCOVERY_API_URL: str = "https://{host}/api/v1"
+    DISCOVERY_FAILURE_LIMIT: int = 10
+
     # --- ICICI Composite Pay API (bulk salary disbursement) -----------------
     # All default to empty/safe values so nothing breaks until the user's
     # ICICI relationship manager provides real onboarding credentials. See
@@ -102,6 +157,9 @@ class Settings(BaseSettings):
     # need the scanner. Unscanned files are scanned once ClamAV is running.
     RECRUITMENT_JOBS_ENABLED: bool = False
     RECRUITMENT_WEB_INDEX: str = "../frontend/build/index.html"
+    # Multi mode: the candidate build's index.html (npm run build:candidate),
+    # used for /careers pages on a customer's careers host name.
+    RECRUITMENT_CANDIDATE_WEB_INDEX: str = "../frontend/build-candidate/index.html"
     RECRUITMENT_PRIVATE_ROOT: str = ""
     RECRUITMENT_CLAMD_HOST: str = "127.0.0.1"
     RECRUITMENT_CLAMD_PORT: int = 3310
@@ -121,6 +179,18 @@ class Settings(BaseSettings):
     EMAIL_OAUTH_TENANT_ID: str = ""
     EMAIL_OAUTH_CLIENT_ID: str = ""
     EMAIL_OAUTH_CLIENT_SECRET: str = ""
+
+    @property
+    def console_hosts(self) -> list[str]:
+        return [h.strip().lower().rstrip(".") for h in self.CONSOLE_HOSTS.split(",") if h.strip()]
+
+    @property
+    def discovery_hosts(self) -> list[str]:
+        return [h.strip().lower().rstrip(".") for h in self.DISCOVERY_HOSTS.split(",") if h.strip()]
+
+    @property
+    def server_public_ips(self) -> list[str]:
+        return [ip.strip() for ip in self.SERVER_PUBLIC_IPS.split(",") if ip.strip()]
 
     @property
     def cors_origins_list(self) -> list[str]:

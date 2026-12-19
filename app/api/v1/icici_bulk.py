@@ -22,7 +22,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.tenancy import integration_settings
 from app.core.db import get_db
 from app.core.security import get_current_user
 from app.models.disbursement import DisbursementBatch
@@ -71,16 +71,17 @@ def _get_batch_or_404(db: Session, run_id: int, batch_id: int) -> DisbursementBa
     return batch
 
 
-def _require_configured() -> None:
-    if missing_config_fields(settings):
+def _require_configured(db: Session) -> None:
+    if missing_config_fields(integration_settings(db)):
         raise HTTPException(status_code=503, detail=CREDENTIALS_HINT)
 
 
 @router.get("/icici/config-status", response_model=ICICIConfigStatus)
-def get_icici_config_status():
+def get_icici_config_status(db: Session = Depends(get_db)):
     """Lets the frontend decide whether to show "Submit to ICICI" as
     enabled or greyed-out-with-a-tooltip, without guessing at credentials
     client-side."""
+    settings = integration_settings(db)
     missing = missing_config_fields(settings)
     return ICICIConfigStatus(
         configured=not missing,
@@ -98,9 +99,9 @@ def submit_disbursement_batch_to_icici(
     run_id: int, batch_id: int, payload: ICICISubmitRequest, db: Session = Depends(get_db)
 ):
     batch = _get_batch_or_404(db, run_id, batch_id)
-    _require_configured()
+    _require_configured(db)
 
-    client = ICICIClient()
+    client = ICICIClient(integration_settings(db))
     try:
         if not payload.otp:
             # Step 1: trigger the OTP SMS. A fresh UNIQUE_ID per OTP
@@ -183,9 +184,9 @@ def get_disbursement_batch_icici_status(run_id: int, batch_id: int, db: Session 
             status_code=400,
             detail="This batch has not been successfully submitted to ICICI yet — nothing to check.",
         )
-    _require_configured()
+    _require_configured(db)
 
-    client = ICICIClient()
+    client = ICICIClient(integration_settings(db))
     try:
         try:
             result = client.reverse_mis(unique_id=batch.icici_unique_id, file_seq_num=batch.icici_file_sequence_num)

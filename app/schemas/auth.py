@@ -29,6 +29,8 @@ class CurrentUserResponse(BaseModel):
     has_reports: bool = False
     must_change_password: bool = False
     last_login_at: Optional[datetime] = None
+    # Set only for a Staunch support session: {staff, read_only, expires_at}.
+    support: Optional[dict] = None
 
 
 class ChangePasswordRequest(BaseModel):
