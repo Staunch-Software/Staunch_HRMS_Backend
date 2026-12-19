@@ -93,12 +93,17 @@ def planned(env: Settings, client_certificate: Optional[Path] = None) -> dict:
     return plan
 
 
-def check(env: Settings, copied: Settings) -> list[tuple[str, bool]]:
-    """(setting, same?) for every integration setting .env has a value for."""
+def check(env: Settings, copied: Settings, models=None) -> list[tuple[str, bool]]:
+    """(setting, same?) for every setting .env has a value for, in the
+    integrations that were copied (all of them when models is None)."""
     results = []
-    names = list(integrations.BANK_FIELDS) + ["ICICI_BASE_URL", "ICICI_ENCRYPTION_ENABLED"]
-    names += list(integrations.ATTENDANCE_FIELDS) + ["MATRIX_API_TIMEOUT_SECONDS"]
-    if (env.EMAIL_SMTP_AUTH_MODE or "").upper() == "OAUTH2":
+    models = set(models) if models is not None else {BankIntegration, AttendanceIntegration, OutlookIntegration}
+    names = []
+    if BankIntegration in models:
+        names += list(integrations.BANK_FIELDS) + ["ICICI_BASE_URL", "ICICI_ENCRYPTION_ENABLED"]
+    if AttendanceIntegration in models:
+        names += list(integrations.ATTENDANCE_FIELDS) + ["MATRIX_API_TIMEOUT_SECONDS"]
+    if OutlookIntegration in models and (env.EMAIL_SMTP_AUTH_MODE or "").upper() == "OAUTH2":
         names += list(integrations.OUTLOOK_FIELDS) + ["EMAIL_SMTP_AUTH_MODE"]
     for name in names:
         if name in ("ICICI_RSA_PUBLIC_KEY_PEM", "ICICI_RSA_PRIVATE_KEY_PEM"):
@@ -110,8 +115,9 @@ def check(env: Settings, copied: Settings) -> list[tuple[str, bool]]:
         same = (str(before).upper() == str(after).upper() if name == "EMAIL_SMTP_AUTH_MODE"
                 else float(before) == float(after) if name == "MATRIX_API_TIMEOUT_SECONDS" else before == after)
         results.append((name, same))
-    for label, reader, private in (("ICICI bank certificate", keys.bank_certificate, False),
-                                   ("ICICI private key", keys.client_private_key, True)):
+    key_checks = (("ICICI bank certificate", keys.bank_certificate, False),
+                  ("ICICI private key", keys.client_private_key, True)) if BankIntegration in models else ()
+    for label, reader, private in key_checks:
         before = reader(env)
         if before:
             results.append((label, public_fingerprint(before, private) == public_fingerprint(reader(copied), private)))
@@ -128,6 +134,7 @@ def copy(slug: Optional[str], apply: bool, force: bool = False,
         print("Nothing to copy: .env has no ICICI, Matrix or Outlook sign-in settings.", file=out)
         return True
     ok = True
+    copied_models = []
     with tenancy.tenant_session(slug) as db:
         for model, values in plan.items():
             row = integrations._first(db, model)
@@ -144,6 +151,7 @@ def copy(slug: Optional[str], apply: bool, force: bool = False,
                     setattr(row, attr, value)
                 row.enabled = True
                 row.updated_by = UPDATED_BY
+                copied_models.append(model)
         if not apply:
             db.rollback()
             print("Dry run: nothing was changed. Add --apply to copy.", file=out)
@@ -151,7 +159,11 @@ def copy(slug: Optional[str], apply: bool, force: bool = False,
         db.commit()
         blank = settings.model_copy(update={name: "" for name in tenancy.ENV_INTEGRATION_FIELDS})
         copied = integrations.overlay(blank, db)
-    for name, same in check(env, copied):
+    skipped = [label for label, model in (("ICICI", BankIntegration), ("Outlook sign-in", OutlookIntegration))
+               if model not in plan]
+    if skipped:
+        print(f"Not set up in .env, so not copied (still read from .env): {', '.join(skipped)}.", file=out)
+    for name, same in check(env, copied, copied_models):
         print(f"  {name}: {'same as .env' if same else 'DIFFERENT from .env'}", file=out)
         ok = ok and same
     print("Copied and checked." if ok else "Some settings differ from .env: check them on Settings > Integrations.",

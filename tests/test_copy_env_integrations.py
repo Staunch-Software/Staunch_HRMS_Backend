@@ -78,3 +78,17 @@ def test_integrations_already_set_up_are_left_alone(customers, monkeypatch, tmp_
     assert "left as it is" in out.getvalue()
     with tenancy.tenant_session("alpha") as db:
         assert db.query(BankIntegration).one().corp_id == "SET-IN-APP"
+
+
+def test_only_copied_integrations_are_checked(customers, monkeypatch, tmp_path):
+    # ICICI not set up yet (no API key or corporate ID), but a callback token
+    # exists: only Matrix is copied, and nothing is reported as different.
+    for name, value in {"ICICI_API_KEY": "", "ICICI_CORP_ID": "", "ICICI_CALLBACK_TOKEN": "test-callback-token",
+                        "MATRIX_API_USERNAME": "matrix", "MATRIX_API_PASSWORD": MATRIX_PASSWORD}.items():
+        monkeypatch.setattr(settings, name, value)
+    out = io.StringIO()
+    assert copy("alpha", apply=True, out=out), out.getvalue()
+    text = out.getvalue()
+    assert "DIFFERENT" not in text and "ICICI" in text and "still read from .env" in text
+    with tenancy.tenant_session("alpha") as db:
+        assert db.query(BankIntegration).count() == 0
