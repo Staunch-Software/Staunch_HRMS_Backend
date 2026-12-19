@@ -344,6 +344,7 @@ def commit(db: Session, batch_id: str, meta: dict, rows: list[dict], decisions: 
             if profile_differs(open_profiles[0] if open_profiles else None, group.id, data):
                 for previous in open_profiles:
                     previous.effective_to = period_start - timedelta(days=1)
+                employee.pay_setup_pending = False
                 db.add(EmployeePayProfile(
                     employee_id=employee.id, pay_group_id=group.id, effective_from=period_start, effective_to=None,
                     **{k: data.get(k) for k in PROFILE_FIELDS}, extra=dict(data.get("extra") or {}),

@@ -78,5 +78,30 @@ def hr_only(chain: str) -> bool:
     return chain == CHAIN_HR_ONLY
 
 
+# These routes use the caller's company policy. The global absence settings
+# and their defaults must never select approvers across companies.
+REQUEST_HIRING = "HIRING_REQUEST"
+REQUEST_OFFER = "OFFER"
+
+
+def company_approval_steps(request_type: str, *, hr_id: int, chain: str = CHAIN_HR_ONLY,
+                           manager_id: Optional[int] = None, finance_id: Optional[int] = None,
+                           offer_approvers=()) -> list[tuple[str, int]]:
+    """Resolve ordered role/user steps. Callers validate membership and freeze the result."""
+    if request_type == REQUEST_OFFER:
+        return [("HR", user_id) for user_id in (offer_approvers or (hr_id,))]
+    if request_type != REQUEST_HIRING or chain not in (CHAIN_HR_ONLY, CHAIN_MANAGER_HR):
+        raise ValueError("Unsupported company approval route.")
+    steps = []
+    if chain_includes_manager(chain):
+        if manager_id is None:
+            raise ValueError("Assign a manager approver for this route.")
+        steps.append(("MANAGER", manager_id))
+    steps.append(("HR", hr_id))
+    if finance_id is not None:
+        steps.append(("FINANCE", finance_id))
+    return steps
+
+
 def maker_checker_enabled(db: Session) -> bool:
     return bool(get_settings(db).payroll_maker_checker)

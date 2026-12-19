@@ -225,6 +225,13 @@ def _attachment(db: Session, message: EmailMessage) -> Optional[tuple[str, bytes
 
 def deliver(db: Session, settings, message: EmailMessage) -> None:
     """Sends one message now (raises on failure)."""
+    if message.related_type == "rec_dispatch":
+        from app.recruitment.common import resolve_email
+        payload = resolve_email(db, message)
+        if payload is None:
+            raise SendError("Recruitment notification expired or revoked.")
+        smtp_send(settings, build_mime(settings, *payload))
+        return
     smtp_send(settings, build_mime(settings, message, _attachment(db, message)))
 
 
@@ -242,7 +249,8 @@ def send_pending(db: Session, limit: int = BATCH_SIZE, now: Optional[datetime] =
         try:
             deliver(db, settings, message)
         except Exception as exc:  # noqa: BLE001 - every failure is recorded on the message
-            message.last_error = sanitize_error(exc, settings)
+            message.last_error = ("Private Recruitment delivery failed" if message.category == "recruitment"
+                                  else sanitize_error(exc, settings))
             if message.attempts >= MAX_ATTEMPTS:
                 message.status = STATUS_FAILED
                 stats["failed"] += 1

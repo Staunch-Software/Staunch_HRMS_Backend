@@ -32,6 +32,7 @@ CATEGORY_PREFIXES: dict[str, tuple[str, ...]] = {
     "payroll": ("payroll_run", "bank_file", "pay_group", "salary_component", "variable_input", "payslip",
                 "disbursement", "advance", "advance_salary", "salary_advance", "settlement", "final_settlement",
                 "statutory", "report"),
+    "recruitment": ("recruitment",),
     "settings": ("settings", "holiday", "office_location", "approval_settings", "attendance_policy",
                  "payroll_settings", "notification_settings", "email_settings"),
 }

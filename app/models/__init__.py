@@ -4,6 +4,7 @@ Alembic's `--autogenerate`, which only sees models that have been imported
 by the time env.py runs.
 """
 from app.models.base import Base  # noqa: F401
+from app.recruitment import models as recruitment_models, records as recruitment_records  # noqa: F401
 from app.models.user import AdminUser  # noqa: F401
 from app.models.org import Department, Designation, WorkLocation  # noqa: F401
 from app.models.employee import Employee, EmployeeBankAccount  # noqa: F401

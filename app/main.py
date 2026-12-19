@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
+from app.recruitment.sites import pages as recruitment_pages
 from app.core.config import settings
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.services.attendance.scheduler import shutdown_scheduler, start_scheduler
@@ -17,9 +18,14 @@ async def lifespan(_app: FastAPI):
     start_scheduler()
     start_leave_scheduler()
     start_email_scheduler()
+    from app.recruitment.scheduler import start
+    recruitment = None
     try:
+        recruitment = start()
         yield
     finally:
+        if recruitment is not None:
+            recruitment.shutdown(wait=True)
         shutdown_email_scheduler()
         shutdown_leave_scheduler()
         shutdown_scheduler()
@@ -37,6 +43,7 @@ app.add_middleware(
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+app.include_router(recruitment_pages)
 
 
 @app.get("/health")

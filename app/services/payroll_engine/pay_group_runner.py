@@ -44,7 +44,7 @@ def resolve_pay_profile(db: Session, employee_id: int, as_of: date) -> EmployeeP
 
 
 def _in_payable_status(employee: Employee, run: PayrollRun) -> bool:
-    if employee.payroll_exempt:
+    if employee.payroll_exempt or employee.pay_setup_pending:
         return False
     is_leaver_this_period = (
         employee.date_of_leaving is not None

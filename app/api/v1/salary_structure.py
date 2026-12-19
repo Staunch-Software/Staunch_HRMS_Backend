@@ -89,6 +89,7 @@ def assign_salary_component(
         effective_to=None,
     )
     db.add(new_row)
+    employee.pay_setup_pending = False
     db.flush()
     old_value = audit.snapshot(existing_open, fields=("value_override",)).get("value_override")
     new_value = audit.snapshot(new_row, fields=("value_override",)).get("value_override")

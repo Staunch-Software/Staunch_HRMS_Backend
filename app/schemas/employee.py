@@ -88,6 +88,7 @@ class EmployeeRead(EmployeeBase):
     attendance_exempt: bool = False
     payroll_exempt: bool = False
     approval_exempt: bool = False
+    pay_setup_pending: bool = False
 
     model_config = {"from_attributes": True}
 

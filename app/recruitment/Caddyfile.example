@@ -1,0 +1,55 @@
+# Dedicated public origin. Keep staff routes on the existing HRMS origin.
+# Use the same-origin React API base /api/v1. Replace both example hosts
+# and set HRMS_WEB_ROOT to the directory containing the built index.
+(public_assets) {
+    root * {$HRMS_WEB_ROOT}
+    header {
+        X-Frame-Options DENY
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        Cache-Control no-store
+    }
+    handle /static/* {
+        file_server
+    }
+}
+
+jobs.example.invalid {
+    import public_assets
+    handle / {
+        redir /careers
+    }
+    handle /careers {
+        rewrite * /index.html
+        file_server
+    }
+    @careers path /careers/* /api/v1/public/careers/*
+    handle @careers {
+        request_body {
+            max_size 12MB
+        }
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle {
+        respond 404
+    }
+}
+
+# Set APP_BASE_URL to this trusted host. For a shared HRMS installation,
+# merge the required handlers with the existing access-controlled site.
+join.example.invalid {
+    import public_assets
+    handle /prejoin {
+        rewrite * /index.html
+        file_server
+    }
+    handle /api/v1/public/prejoin/* {
+        request_body {
+            max_size 7MB
+        }
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle {
+        respond 404
+    }
+}

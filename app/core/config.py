@@ -91,6 +91,26 @@ class Settings(BaseSettings):
     # of each month at 00:30 server local time.
     LEAVE_CREDIT_ENABLED: bool = True
 
+    # --- Recruitment ----------------------------------------------------------
+    # RECRUITMENT_JOBS_ENABLED runs its background jobs (reminders, retention).
+    # RECRUITMENT_WEB_INDEX: the built frontend index.html, served for /careers.
+    # RECRUITMENT_PRIVATE_ROOT: folder for candidate files (blank = default).
+    # RECRUITMENT_CLAMD_HOST/PORT: the ClamAV daemon that scans uploads.
+    # RECRUITMENT_SCAN_MODE: "required" holds every upload until ClamAV says
+    # it is clean; "fallback" accepts PDF and image files unscanned (marked
+    # "Not scanned" for HR) while ClamAV cannot be reached. Word files always
+    # need the scanner. Unscanned files are scanned once ClamAV is running.
+    RECRUITMENT_JOBS_ENABLED: bool = False
+    RECRUITMENT_WEB_INDEX: str = "../frontend/build/index.html"
+    RECRUITMENT_PRIVATE_ROOT: str = ""
+    RECRUITMENT_CLAMD_HOST: str = "127.0.0.1"
+    RECRUITMENT_CLAMD_PORT: int = 3310
+    RECRUITMENT_SCAN_MODE: str = "fallback"
+    # Cloudflare Turnstile on the public apply form and pre-joining code
+    # request. Both keys from the Cloudflare dashboard; blank turns it off.
+    TURNSTILE_SITE_KEY: str = ""
+    TURNSTILE_SECRET_KEY: str = ""
+
     # --- Email (SMTP settings are stored in the database, Settings > Email) --
     # Base URL used for links inside emails.
     APP_BASE_URL: str = "http://localhost:3001"

@@ -63,6 +63,7 @@ def save_profile(db: Session, employee: Employee, group: PayGroup, effective_fro
     """Checks, closes the open profile(s) and adds the new one, with an
     activity entry. Does not commit."""
     new_profile = check_profile(db, employee.id, group, effective_from, values)
+    employee.pay_setup_pending = False
     previous_rows = open_profiles(db, employee.id)
     for previous in previous_rows:
         # Same-day replacement leaves the old row as an empty range (kept for audit).

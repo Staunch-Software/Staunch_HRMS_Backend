@@ -47,6 +47,7 @@ from app.api.v1 import (
     wfh_admin,
 )
 from app.core.security import require_hr
+from app.recruitment.routes import router as recruitment_router
 
 # Every router below is HR-only. Each still declares its own
 # get_current_user dependency; require_hr adds the role check on top.
@@ -91,6 +92,7 @@ HR_ROUTERS = (
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
+api_router.include_router(recruitment_router)
 api_router.include_router(icici_callback.router)
 api_router.include_router(me.router)
 api_router.include_router(me_leave.router)

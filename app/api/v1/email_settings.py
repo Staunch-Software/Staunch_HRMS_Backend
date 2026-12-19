@@ -97,7 +97,7 @@ def list_email_messages(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    query = db.query(EmailMessage)
+    query = db.query(EmailMessage).filter(EmailMessage.category.is_distinct_from("recruitment"))
     if status:
         query = query.filter(EmailMessage.status == status)
     if category:
@@ -107,7 +107,8 @@ def list_email_messages(
         query = query.filter(func.lower(EmailMessage.to_address).like(like) | func.lower(EmailMessage.subject).like(like))
     total = query.count()
     rows = query.order_by(EmailMessage.id.desc()).offset(offset).limit(limit).all()
-    counts = dict(db.query(EmailMessage.status, func.count(EmailMessage.id)).group_by(EmailMessage.status).all())
+    counts = dict(db.query(EmailMessage.status, func.count(EmailMessage.id)).filter(
+        EmailMessage.category.is_distinct_from("recruitment")).group_by(EmailMessage.status).all())
     return EmailMessageList(items=[_message_read(m) for m in rows], total=total,
                             counts={s: counts.get(s, 0) for s in MESSAGE_STATUSES})
 
@@ -115,7 +116,7 @@ def list_email_messages(
 @router.post("/email-messages/{message_id}/retry", response_model=EmailMessageRead)
 def retry_email_message(message_id: int, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
     message = db.get(EmailMessage, message_id)
-    if message is None:
+    if message is None or message.category == "recruitment":
         raise HTTPException(status_code=404, detail="Email not found")
     if message.status != STATUS_FAILED:
         raise HTTPException(status_code=409, detail="Only a failed email can be retried.")
@@ -127,7 +128,8 @@ def retry_email_message(message_id: int, db: Session = Depends(get_db), user: Ad
 
 @router.post("/email-messages/retry-failed", response_model=RetryResult)
 def retry_failed_email(db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
-    rows = db.query(EmailMessage).filter(EmailMessage.status == STATUS_FAILED).all()
+    rows = db.query(EmailMessage).filter(EmailMessage.status == STATUS_FAILED,
+        EmailMessage.category.is_distinct_from("recruitment")).all()
     for message in rows:
         outbox.retry(message)
     db.commit()

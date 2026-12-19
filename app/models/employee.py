@@ -93,6 +93,9 @@ class Employee(Base, TimestampMixin):
     attendance_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     payroll_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     approval_exempt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # Set for employees created by Recruitment at joining; cleared when HR saves
+    # their pay profile or salary structure. Payroll runs skip them until then.
+    pay_setup_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
     department = relationship("Department", foreign_keys=[department_id])
     designation = relationship("Designation")
