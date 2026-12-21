@@ -146,3 +146,12 @@ schema (`app/schemas/employee.py`).
 JWT auth (`POST /auth/login`, `GET /auth/me`) protects every endpoint. Users
 have a role: `HR` users reach the HR API, `EMPLOYEE` users (logins created
 by HR, username = employee code) reach only the `/me/...` self-service API.
+
+## Historical pay profiles
+
+HR can add a closed past interval with
+`POST /api/v1/employees/{employee_id}/pay-profiles/historical`. Provide the
+usual pay-profile fields, `effective_from`, `effective_to`, and optionally a
+`note`. Both dates are inclusive; the end must be before today, and the interval
+must not overlap another profile. The operation validates the group and profile,
+records an audit entry, and leaves existing profiles and payroll runs unchanged.

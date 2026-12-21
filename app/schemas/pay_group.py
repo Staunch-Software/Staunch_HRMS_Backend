@@ -104,6 +104,11 @@ class EmployeePayProfileUpsert(BaseModel):
     extra: dict[str, Any] = {}
 
 
+class EmployeeHistoricalPayProfileCreate(EmployeePayProfileUpsert):
+    effective_to: date
+    note: Optional[str] = None
+
+
 class EmployeePayProfileRead(BaseModel):
     id: int
     employee_id: int

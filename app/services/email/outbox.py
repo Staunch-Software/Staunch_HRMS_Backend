@@ -218,6 +218,10 @@ def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
 def _attachment(db: Session, message: EmailMessage) -> Optional[tuple[str, bytes]]:
     if message.attachment_data is not None:
         return message.attachment_filename or "attachment", message.attachment_data
+    if message.attachment_ref and message.attachment_ref.startswith("appointment_letter:"):
+        from app.services.appointment_letter.delivery import resolve_attachment as resolve_letter
+
+        return resolve_letter(db, message.attachment_ref)
     if message.attachment_ref:
         from app.services.email.payslips import resolve_attachment
 

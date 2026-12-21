@@ -3,7 +3,10 @@ Synthetic employees only; expected figures hand-calculated in comments.
 """
 from datetime import date
 
+import pytest
+
 from app.db.seed.pay_groups_seed import seed_pay_groups
+from app.models.audit import AuditLog
 from app.models.employee import Employee
 from app.models.pay_group import PayGroup
 from app.models.pay_schedule import PaySchedule
@@ -132,3 +135,89 @@ def test_pay_profile_validation(client, db_session):
     assert "skill level 'EXPERT'" in resp.json()["detail"]
     assert client.get(f"/api/v1/employees/{employee.id}/pay-profile").status_code == 404
     assert _set_profile(client, 9999, pay_group_id=groups["CCTV"].id, daily_wage=1).status_code == 404
+
+
+@pytest.fixture
+def historical_today(monkeypatch):
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 9)
+
+    monkeypatch.setattr("app.services.pay_profiles.date", FixedDate)
+
+
+def _historical_profile(client, employee_id, group_id, start, end, **values):
+    body = {"pay_group_id": group_id, "effective_from": start, "effective_to": end,
+            "monthly_salary": 30000, "pf_applicable": True, "esi_applicable": False, **values}
+    return client.post(f"/api/v1/employees/{employee_id}/pay-profiles/historical", json=body)
+
+
+def test_historical_profile_preserves_december_and_audits(client, db_session, historical_today):
+    groups = _groups(db_session)
+    employee = _employee(db_session, "E-HIST")
+    group = groups["CHENNAI_HO"]
+    first = _set_profile(client, employee.id, pay_group_id=group.id, monthly_salary=30000,
+                         effective_from="2026-12-01", pf_applicable=True, esi_applicable=True)
+    second = _set_profile(client, employee.id, pay_group_id=group.id, monthly_salary=30000,
+                          effective_from="2026-12-08", pf_applicable=True, esi_applicable=False)
+    assert first.status_code == second.status_code == 200
+    before = client.get(f"/api/v1/employees/{employee.id}/pay-profiles").json()
+
+    response = _historical_profile(client, employee.id, group.id, "2026-11-01", "2026-11-30",
+                                   note="Confirmed November terms")
+    assert response.status_code == 201, response.text
+    profile = response.json()
+    assert (profile["effective_from"], profile["effective_to"]) == ("2026-11-01", "2026-11-30")
+    assert profile["monthly_salary"] == 30000 and profile["pf_applicable"] and not profile["esi_applicable"]
+    after = client.get(f"/api/v1/employees/{employee.id}/pay-profiles").json()
+    assert after[:2] == before
+    assert after[2] == profile
+    for day, expected_id in [("2026-11-01", profile["id"]), ("2026-11-30", profile["id"]),
+                             ("2026-12-01", first.json()["id"]), ("2026-12-08", second.json()["id"])]:
+        found = client.get(f"/api/v1/employees/{employee.id}/pay-profile", params={"as_of": day})
+        assert found.status_code == 200 and found.json()["id"] == expected_id
+
+    audit = db_session.query(AuditLog).filter_by(action="pay_profile.create_historical",
+                                                employee_id=employee.id).one()
+    assert audit.entity_id == str(profile["id"]) and audit.actor_username == "admin"
+    assert audit.details["effective_from"]["to"] == "2026-11-01"
+    assert audit.details["effective_to"]["to"] == "2026-11-30"
+    assert audit.details["monthly_salary"]["to"] == "30000"
+    assert audit.details["pf_applicable"]["to"] is True and audit.details["esi_applicable"]["to"] is False
+    assert "Confirmed November terms" in audit.summary
+
+
+@pytest.mark.parametrize("start,end", [
+    ("2026-10-01", "2026-11-01"),
+    ("2026-11-30", "2026-11-30"),
+    ("2026-10-01", "2026-12-02"),
+    ("2026-12-07", "2026-12-08"),
+])
+def test_historical_profile_rejects_overlap(client, db_session, historical_today, start, end):
+    group = _groups(db_session)["CHENNAI_HO"]
+    employee = _employee(db_session, "E-OVERLAP")
+    assert _set_profile(client, employee.id, pay_group_id=group.id, monthly_salary=30000,
+                        effective_from="2026-12-01").status_code == 200
+    assert _historical_profile(client, employee.id, group.id, "2026-11-01", "2026-11-30").status_code == 201
+    before = client.get(f"/api/v1/employees/{employee.id}/pay-profiles").json()
+    response = _historical_profile(client, employee.id, group.id, start, end)
+    assert response.status_code == 400 and "overlap" in response.json()["detail"]
+    assert client.get(f"/api/v1/employees/{employee.id}/pay-profiles").json() == before
+
+
+def test_historical_profile_boundaries_and_validation(client, db_session, historical_today):
+    group = _groups(db_session)["CHENNAI_HO"]
+    employee = _employee(db_session, "E-BOUNDARY")
+    assert _historical_profile(client, employee.id, group.id, "2026-11-01", "2026-11-30").status_code == 201
+    assert _historical_profile(client, employee.id, group.id, "2026-10-31", "2026-10-31").status_code == 201
+    reversed_dates = _historical_profile(client, employee.id, group.id, "2026-10-05", "2026-10-04")
+    assert reversed_dates.status_code == 400 and "effective_from" in reversed_dates.json()["detail"]
+    current_day = _historical_profile(client, employee.id, group.id, "2026-12-09", "2026-12-09")
+    assert current_day.status_code == 400 and "before today" in current_day.json()["detail"]
+    missing_salary = _historical_profile(client, employee.id, group.id, "2026-10-01", "2026-10-01",
+                                         monthly_salary=None)
+    assert missing_salary.status_code == 400
+    normal_backdate = _set_profile(client, employee.id, pay_group_id=group.id, monthly_salary=30000,
+                                   effective_from="2026-10-01")
+    assert normal_backdate.status_code == 400 and "overlap" in normal_backdate.json()["detail"]
