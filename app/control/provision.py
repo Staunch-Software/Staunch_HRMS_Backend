@@ -47,6 +47,11 @@ def database_name(slug: str) -> str:
     return "hrms_" + slug.replace("-", "_")
 
 
+def _server_version(cur) -> int:
+    cur.execute("SHOW server_version_num")
+    return int(cur.fetchone()[0])
+
+
 class PostgresAdmin:
     def __init__(self, url: str):
         self.url = make_url(url)
@@ -73,6 +78,7 @@ class PostgresAdmin:
             verb = "ALTER" if cur.fetchone() else "CREATE"
             cur.execute(sql.SQL(verb + " ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role),
                                                                            sql.Literal(password)))
+            self._grant_to_self(cur, role)
             cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,))
             if not cur.fetchone():
                 cur.execute(sql.SQL("CREATE DATABASE {} OWNER {} ENCODING 'UTF8'").format(
@@ -88,6 +94,26 @@ class PostgresAdmin:
                 sql.Identifier(name), sql.Identifier(role)))
         finally:
             conn.close()
+
+    @staticmethod
+    def _grant_to_self(cur, role: str) -> None:
+        """A non-superuser provisioning login (CREATEROLE, CREATEDB) may only
+        create a database owned by a role it can SET ROLE to (Postgres 16+),
+        and only drop it with INHERIT. Superusers need nothing."""
+        from psycopg2 import sql
+
+        cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+        if cur.fetchone()[0]:
+            return
+        modern = _server_version(cur) >= 160000
+        options = " AND m.set_option AND m.inherit_option" if modern else ""
+        cur.execute("SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid "
+                    "JOIN pg_roles u ON u.oid = m.member "
+                    "WHERE r.rolname = %s AND u.rolname = current_user" + options, (role,))
+        if cur.fetchone():
+            return
+        grant = "GRANT {} TO CURRENT_USER" + (" WITH SET TRUE, INHERIT TRUE" if modern else "")
+        cur.execute(sql.SQL(grant).format(sql.Identifier(role)))
 
     def _lock_public_schema(self, name: str, role: str) -> None:
         """Postgres 15+ already gives the public schema to the database owner
