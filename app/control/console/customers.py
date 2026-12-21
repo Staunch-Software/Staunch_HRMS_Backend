@@ -201,8 +201,10 @@ def create_customer(payload: CustomerCreate, request: Request, user: ProviderUse
     sec.record(session, user.username, "customer.create", f"Created customer {slug} ({row.name}), plan "
                f"{row.plan}; provisioning started", slug, request)
     session.commit()
-    background.start(f"provision:{slug}", lambda: _run_provisioning(slug, row.name, username))
     session.refresh(row)
+    # The thread must not touch this request's session: capture plain values first.
+    name = row.name
+    background.start(f"provision:{slug}", lambda: _run_provisioning(slug, name, username))
     return to_read(row)
 
 
