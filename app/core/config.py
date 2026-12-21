@@ -90,7 +90,14 @@ class Settings(BaseSettings):
     EMAIL_OAUTH_TENANT_ID: str = ""
     EMAIL_OAUTH_CLIENT_ID: str = ""
     EMAIL_OAUTH_CLIENT_SECRET: str = ""
-
+    EMAIL_OTP_SECRET: str = ""
+    EMAIL_OTP_EXPIRE_MINUTES: int = 5
+    EMAIL_OTP_RESEND_SECONDS: int = 60
+    EMAIL_OTP_MAX_ATTEMPTS: int = 5
+    # --- Microsoft Entra ID SSO --------------------------------------------
+    MICROSOFT_SSO_TENANT_ID: str = ""
+    MICROSOFT_SSO_CLIENT_ID: str = ""
+    
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]

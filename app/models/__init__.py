@@ -49,6 +49,14 @@ from app.models.audit import AuditLog  # noqa: F401
 from app.models.salary_advance import AdvanceRecovery, SalaryAdvance  # noqa: F401
 from app.models.final_settlement import FinalSettlement, FinalSettlementSettings  # noqa: F401
 from app.models.email import EmailMessage, EmailSettings  # noqa: F401
+from app.models.resignation import (  # noqa: F401
+    ResignationDocument,
+    ResignationDocumentApproval,
+    ResignationEvent,
+    ResignationExitItem,
+    ResignationRequest,
+)
+from app.models.bank_change import BankChangeRequest  # noqa: F401
 
 __all__ = [
     "Base",
@@ -107,4 +115,10 @@ __all__ = [
     "FinalSettlementSettings",
     "EmailSettings",
     "EmailMessage",
+    "ResignationRequest",
+    "ResignationEvent",
+    "ResignationExitItem",
+    "ResignationDocument",
+    "ResignationDocumentApproval",
+    "BankChangeRequest",
 ]

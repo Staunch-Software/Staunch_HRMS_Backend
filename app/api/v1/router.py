@@ -8,6 +8,7 @@ from app.api.v1 import (
     attendance_settings,
     audit_logs,
     auth,
+    bank_change_admin,
     dashboard,
     data_imports,
     disbursement,
@@ -20,9 +21,11 @@ from app.api.v1 import (
     icici_bulk,
     leave_admin,
     me,
+    me_bank_change,
     me_leave,
     me_mobile,
     me_regularization,
+    me_resignation,
     me_wfh,
     mobile_attendance_admin,
     notifications,
@@ -37,6 +40,7 @@ from app.api.v1 import (
     payslips,
     regularization_admin,
     reports,
+    resignation_admin,
     salary_advances,
     salary_components,
     salary_structure,
@@ -86,6 +90,8 @@ HR_ROUTERS = (
     team_calendar,
     salary_advances,
     final_settlements,
+    resignation_admin,
+    bank_change_admin,
 )
 
 api_router = APIRouter()
@@ -95,6 +101,8 @@ api_router.include_router(me_leave.router)
 api_router.include_router(me_wfh.router)
 api_router.include_router(me_regularization.router)
 api_router.include_router(me_mobile.router)
+api_router.include_router(me_resignation.router)
+api_router.include_router(me_bank_change.router)
 api_router.include_router(payslips.me_router)
 api_router.include_router(team_calendar.me_router)
 api_router.include_router(salary_advances.me_router)

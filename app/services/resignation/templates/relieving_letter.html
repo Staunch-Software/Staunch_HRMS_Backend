@@ -1,0 +1,20 @@
+{% extends "letter_base.html" %}
+{% block title %}RELIEVING LETTER{% endblock %}
+{% block body %}
+<p>This is to certify that <b>{{ d.employee_name }}</b> (Employee ID: {{ d.employee_code }}){% if d.designation %}, who
+served the company as <b>{{ d.designation }}</b>{% endif %}{% if d.department %} in the <b>{{ d.department }}</b>
+department{% endif %}, joined {{ company.name }}{% if d.date_of_joining %} on <b>{{ d.date_of_joining }}</b>{% endif %}.</p>
+<p>{{ d.employee_name }} submitted a resignation on {{ d.resignation_date }}, which was approved by the company on
+{{ d.approved_on }}.</p>
+<table class="facts">
+  <tr><td class="lbl">Employee name</td><td class="val">{{ d.employee_name }}</td></tr>
+  <tr><td class="lbl">Employee ID</td><td class="val">{{ d.employee_code }}</td></tr>
+  {% if d.designation %}<tr><td class="lbl">Designation</td><td class="val">{{ d.designation }}</td></tr>{% endif %}
+  {% if d.department %}<tr><td class="lbl">Department</td><td class="val">{{ d.department }}</td></tr>{% endif %}
+  {% if d.date_of_joining %}<tr><td class="lbl">Date of joining</td><td class="val">{{ d.date_of_joining }}</td></tr>{% endif %}
+  <tr><td class="lbl">Resignation date</td><td class="val">{{ d.resignation_date }}</td></tr>
+  <tr><td class="lbl">Last working day</td><td class="val">{{ d.last_working_day }}</td></tr>
+</table>
+<p>{{ d.employee_name }} has been relieved from the services of {{ company.name }} with effect from the close of
+working hours on <b>{{ d.last_working_day }}</b>.</p>
+{% endblock %}

@@ -27,6 +27,7 @@ class CurrentUserResponse(BaseModel):
     employee_name: Optional[str] = None
     employee_code: Optional[str] = None
     has_reports: bool = False
+    has_direct_reports: bool = False
     must_change_password: bool = False
     last_login_at: Optional[datetime] = None
 
@@ -40,3 +41,6 @@ class ChangePasswordResponse(BaseModel):
     success: bool = True
     access_token: str
     token_type: str = "bearer"
+
+class MicrosoftTokenRequest(BaseModel):
+    microsoft_access_token: str

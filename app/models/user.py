@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, false, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, false, text, UniqueConstraint
+
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -16,8 +17,16 @@ class AdminUser(Base, TimestampMixin):
     predates employee logins and is kept to avoid churn."""
 
     __tablename__ = "admin_users"
-
+    __table_args__ = (
+        UniqueConstraint(
+            "microsoft_tenant_id",
+            "microsoft_object_id",
+            name="uq_admin_users_microsoft_identity",
+        ),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    microsoft_tenant_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    microsoft_object_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)    
     username: Mapped[str] = mapped_column(String(150), unique=True, nullable=False, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

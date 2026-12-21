@@ -23,8 +23,10 @@ from app.models.final_settlement import (
     FinalSettlement,
 )
 from app.models.user import AdminUser
+from app.models.resignation import RS_HR_APPROVED, ResignationRequest
 from app.services import audit
 from app.services.approval_settings import maker_checker_enabled
+from app.services.resignation import workflow as resignation_flow
 from app.services.final_settlement import calculate as calc
 from app.services.final_settlement import statement
 from app.services.payslip.render import PayslipRenderError
@@ -182,6 +184,9 @@ def employee_defaults(employee_id: int, db: Session = Depends(get_db)):
     employee = _employee(db, employee_id)
     profile, group = calc._resolve_profile(db, employee.id, employee.date_of_leaving or date.today())
     existing = _open_for(db, employee.id)
+    resignation = db.query(ResignationRequest).filter(
+        ResignationRequest.employee_id == employee.id, ResignationRequest.status == RS_HR_APPROVED
+    ).order_by(ResignationRequest.id.desc()).first()
     return {
         "employee_id": employee.id, "employee_code": employee.employee_code,
         "employee_name": calc.employee_name(employee), "date_of_joining": employee.date_of_joining,
@@ -189,6 +194,13 @@ def employee_defaults(employee_id: int, db: Session = Depends(get_db)):
         "status": employee.status, "pay_group_code": group.code if group else None,
         "default_notice_days": calc.get_settings(db).default_notice_days,
         "open_settlement_id": existing.id if existing else None,
+        # The HR-approved resignation of this employee, to pre-fill the settlement inputs.
+        "resignation": {
+            "id": resignation.id, "request_no": resignation.request_no,
+            "resignation_date": resignation.resignation_date,
+            "last_working_day": resignation.confirmed_last_working_day,
+            "notice_period_days": resignation.notice_period_days,
+        } if resignation else None,
     }
 
 
@@ -323,6 +335,12 @@ def approve(settlement_id: int, db: Session = Depends(get_db), user: AdminUser =
                                                         "a settlement you prepared or submitted.")
     else:
         _require(s, FS_DRAFT, FS_PENDING_APPROVAL, action="approve")
+    pending_exit = resignation_flow.exit_pending_for_settlement(db, s.employee_id)
+    if pending_exit is not None:
+        raise HTTPException(status_code=409,
+                            detail=f"Publish the relieving and experience letters of resignation "
+                                   f"{pending_exit.request_no} first: approving the settlement deactivates the "
+                                   "employee's login, which they need to download their letters.")
     try:
         effects = calc.apply_approval(db, s, user)
     except calc.SettlementError as exc:

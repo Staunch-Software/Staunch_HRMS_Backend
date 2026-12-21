@@ -146,3 +146,52 @@ schema (`app/schemas/employee.py`).
 JWT auth (`POST /auth/login`, `GET /auth/me`) protects every endpoint. Users
 have a role: `HR` users reach the HR API, `EMPLOYEE` users (logins created
 by HR, username = employee code) reach only the `/me/...` self-service API.
+
+## Resignation and exit management
+
+Employees raise a resignation in the Employee Portal (`/me/resignations`). It
+is strictly sequential: the **reporting manager** (`Employee.reporting_manager_id`,
+must be active with a login; otherwise that step is skipped) approves first
+(`/me/team/resignations`), then **HR** gives the final approval
+(`/resignations`). HR approval confirms the last working day and notice period,
+sets `Employee.notice_start_date` and opens the exit checklist (handover,
+pending work, assets, access). The employee's login is not touched by the
+resignation; the existing Final Settlement still deactivates it when approved,
+so the settlement cannot be approved until the relieving and experience letters
+are published (they are downloaded through the portal).
+
+Letters (`app/services/resignation/documents.py`): HR generates -> manager
+approves -> HR approves and publishes -> the employee downloads. PDFs are stored
+on the `resignation_documents` row and served only to the employee (published
+only), the reporting manager (letters sent to them) and HR. Notifications reuse
+`app/services/notifications.py` (in-app) and the email outbox, with the existing
+"request submitted / decided" email toggles; the progress tracker shown to the
+employee is computed from the stored records (`services/resignation/stages.py`).
+Migration `d7a1c3e5f902` adds the `resignation_*` tables only.
+
+## Bank account change requests
+
+Employees ask to replace their salary bank account in the Employee Portal
+(`POST /me/bank-change-requests`, multipart with the proof document; `GET
+/me/bank-change-requests`, `GET /me/bank-details`). The request goes **directly
+to HR** (no manager step): `/hr/bank-change-requests` (list, `/counts`, detail,
+`/document`, `/approve`, `/reject`). One request per employee can be
+`PENDING_HR` at a time (partial unique index); an HR login cannot decide its own
+request.
+
+Approving (`app/services/bank_change/workflow.py`) copies the requested details
+into the employee's existing active `employee_bank_accounts` row (created only
+when the employee has none), stores the previous details in
+`old_bank_details_snapshot`, marks the request `APPROVED` and writes the audit
+entry, all in the endpoint's single transaction. Rejecting only records the
+decision. The requested account number, the snapshot's account number and the
+proof document (PDF/JPG/PNG, max 5 MB, content checked) are encrypted at rest;
+APIs, audit entries, logs and emails show the account number masked (`XXXX1234`).
+
+Notifications reuse `app/services/notifications.py` (in-app) and the email
+outbox. The email goes to the employee's `personal_email` (the work email only
+when there is no personal one), honours Settings > Email ("decisions" toggle)
+and is delivered by the email job after the transaction commits, with the
+outbox's retries; a failed email never undoes the approval, and HR sees its
+status (and can retry it) on the request. Migration `b8c4d2e6f1a3` adds the
+`bank_change_requests` table only.
