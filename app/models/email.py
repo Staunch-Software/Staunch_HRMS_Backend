@@ -88,6 +88,7 @@ class EmailMessage(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     category: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    sender_address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     related_type: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     related_id: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     employee_id: Mapped[Optional[int]] = mapped_column(

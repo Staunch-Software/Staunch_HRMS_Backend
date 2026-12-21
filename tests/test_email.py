@@ -63,6 +63,7 @@ def fake_smtp(monkeypatch):
     FakeSMTP.sent, FakeSMTP.logins, FakeSMTP.connections = [], [], 0
     FakeSMTP.fail_login, FakeSMTP.fail_send = False, None
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(app_settings, "EMAIL_SMTP_AUTH_MODE", "PASSWORD")  # .env may select OAUTH2
     return FakeSMTP
 
 
@@ -140,7 +141,7 @@ def test_test_email_sends_now_and_reports_failure_without_secrets(client, db_ses
     ok = client.post(f"{API}/settings/email/test", json={"to": "me@staunch.test"}).json()
     assert ok["ok"] is True
     [mime] = fake_smtp.sent
-    assert mime["To"] == "me@staunch.test" and "Staunch HRMS <hrms@staunch.test>" == mime["From"]
+    assert mime["To"] == "me@staunch.test" and "HR Department <hr@staunchtec.com>" == mime["From"]
     assert fake_smtp.logins == [("hrms@staunch.test", PASSWORD)]
 
     fake_smtp.fail_login = True

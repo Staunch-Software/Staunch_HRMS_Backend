@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 Security = Literal["STARTTLS", "SSL", "NONE"]
 _EMAIL_RE = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
@@ -69,6 +69,32 @@ class EmailSettingsRead(EmailSettingsFields):
 
 class TestEmailRequest(BaseModel):
     to: EmailStr
+    sender: Optional[str] = None
+
+
+class SendEmailRequest(BaseModel):
+    kind: str = Field(pattern="^(ANNOUNCEMENT|DIRECT)$")
+    to: list[EmailStr] = Field(min_length=1, max_length=50)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=5000)
+    sender: Optional[str] = None
+
+
+class QueuedResult(BaseModel):
+    queued: int
+    sender: str
+
+
+class SenderOption(BaseModel):
+    address: str
+    name: str
+
+
+class SenderOptions(BaseModel):
+    senders: list[SenderOption]
+    announcement_choosable: bool = True
+    direct_sender: str
+    system_sender: str
 
 
 class TestEmailResult(BaseModel):
@@ -88,6 +114,7 @@ class EmailMessageRead(BaseModel):
     attempts: int
     last_error: Optional[str] = None
     category: Optional[str] = None
+    sender_address: Optional[str] = None
     related_type: Optional[str] = None
     related_id: Optional[str] = None
     employee_id: Optional[int] = None

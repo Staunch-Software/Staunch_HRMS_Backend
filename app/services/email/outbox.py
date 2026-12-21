@@ -7,7 +7,7 @@ import ssl
 from datetime import datetime, timezone
 from functools import lru_cache
 from email.message import EmailMessage as MimeMessage
-from email.utils import formataddr, make_msgid
+from email.utils import formataddr, make_msgid, parseaddr
 from typing import Iterable, Optional
 
 from sqlalchemy.orm import Session
@@ -23,7 +23,7 @@ from app.models.email import (
     STATUS_SENT,
     EmailMessage,
 )
-from app.services.email import template
+from app.services.email import senders, template
 from app.services.email.settings import can_send, email_settings, is_configured, user_email
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,8 @@ def _oauth_client(tenant_id: str, client_id: str, client_secret: str):
     )
 
 
-def _get_oauth_access_token(oauth) -> str:
+def _get_oauth_access_token(oauth=None) -> str:
+    oauth = oauth or app_settings
     tenant_id = oauth.EMAIL_OAUTH_TENANT_ID.strip()
     client_id = oauth.EMAIL_OAUTH_CLIENT_ID.strip()
     client_secret = oauth.EMAIL_OAUTH_CLIENT_SECRET
@@ -79,8 +80,11 @@ def _get_oauth_access_token(oauth) -> str:
 def queue(db: Session, to: str, subject: str, html: str, text: Optional[str] = None, *, cc: Optional[str] = None,
           attachment_filename: Optional[str] = None, attachment_data: Optional[bytes] = None,
           attachment_ref: Optional[str] = None, category: Optional[str] = None, related_type: Optional[str] = None,
-          related_id=None, employee_id: Optional[int] = None, created_by: Optional[int] = None) -> EmailMessage:
+          related_id=None, employee_id: Optional[int] = None, created_by: Optional[int] = None,
+          sender: Optional[str] = None) -> EmailMessage:
+    sender_address = senders.resolve_sender(category, sender)  # raises SenderError, never falls back
     message = EmailMessage(
+        sender_address=sender_address,
         to_address=to.strip(), cc=cc, subject=subject[:300], html=html, text=text,
         attachment_filename=attachment_filename, attachment_data=attachment_data, attachment_ref=attachment_ref,
         status=STATUS_QUEUED, attempts=0, category=category, related_type=related_type,
@@ -140,21 +144,29 @@ def sanitize_error(exc: BaseException, settings) -> str:
 
 
 
-def _sender(settings) -> str:
-    address = settings.from_address or settings.username
-    return formataddr((settings.from_name or "", address)) if settings.from_name else address
+def message_sender(message: EmailMessage) -> str:
+    """The mailbox this message is sent from. Rows queued before senders existed
+    have none, so it is derived from their category."""
+    if message.sender_address:
+        return senders.validate(message.sender_address)
+    return senders.resolve_sender(message.category)
+
+
+def _sender(message: EmailMessage) -> str:
+    address = message_sender(message)
+    return formataddr((senders.display_name(address), address))
 
 
 def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, bytes]] = None) -> MimeMessage:
     mime = MimeMessage()
     mime["Subject"] = message.subject
-    mime["From"] = _sender(settings)
+    mime["From"] = _sender(message)
     mime["To"] = message.to_address
     if message.cc:
         mime["Cc"] = message.cc
-    if settings.reply_to:
+    if settings.reply_to and senders.normalize(settings.reply_to) not in senders.BLOCKED_SENDERS:
         mime["Reply-To"] = settings.reply_to
-    mime["Message-ID"] = make_msgid(domain=(settings.from_address or settings.username or "staunch").split("@")[-1])
+    mime["Message-ID"] = make_msgid(domain=message_sender(message).split("@")[-1])
     mime.set_content(message.text or "This message needs an HTML-capable mail client.")
     mime.add_alternative(message.html, subtype="html")
     if attachment is not None:
@@ -163,10 +175,16 @@ def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, 
         mime.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
     return mime
 
+def smtp_send(settings, mime: MimeMessage, sender: str, integrations=None) -> None:
+    """Send through SMTP using the selected, validated sender mailbox."""
+    sender = senders.validate(sender)
 
+    mime_sender = senders.normalize(parseaddr(str(mime["From"]))[1])
+    if mime_sender != sender:
+        raise SendError("The From address does not match the sending mailbox.")
 
-def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
     integrations = integrations or integration_settings()
+
     timeout = app_settings.EMAIL_SMTP_TIMEOUT_SECONDS
     host, port = settings.host, int(settings.port)
     auth_mode = integrations.EMAIL_SMTP_AUTH_MODE.strip().upper()
@@ -174,8 +192,8 @@ def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
     if auth_mode not in ("OAUTH2", "PASSWORD"):
         raise SendError("Unsupported SMTP authentication mode.")
 
-    if auth_mode == "OAUTH2" and not settings.username:
-        raise SendError("Set the SMTP username to erpsupport@staunchtec.com in Email Settings.")
+    if auth_mode == "PASSWORD" and senders.normalize(settings.username) in senders.BLOCKED_SENDERS:
+        raise SendError("The SMTP username is a retired mailbox. Use an authorized HR mailbox.")
 
     if settings.security == SECURITY_SSL:
         smtp = smtplib.SMTP_SSL(
@@ -195,7 +213,7 @@ def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
         if auth_mode == "OAUTH2":
             access_token = _get_oauth_access_token(integrations)
             auth_string = (
-                f"user={settings.username}\x01"
+                f"user={sender}\x01"
                 f"auth=Bearer {access_token}\x01\x01"
             )
             smtp.auth(
@@ -229,12 +247,29 @@ def deliver(db: Session, settings, message: EmailMessage) -> None:
     """Sends one message now (raises on failure)."""
     if message.related_type == "rec_dispatch":
         from app.recruitment.common import resolve_email
+
         payload = resolve_email(db, message)
         if payload is None:
             raise SendError("Recruitment notification expired or revoked.")
-        smtp_send(settings, build_mime(settings, *payload), integration_settings(db))
+
+        mime = build_mime(settings, *payload)
+        sender = senders.normalize(parseaddr(str(mime["From"]))[1])
+        smtp_send(
+            settings,
+            mime,
+            sender,
+            integrations=integration_settings(db),
+        )
         return
-    smtp_send(settings, build_mime(settings, message, _attachment(db, message)), integration_settings(db))
+
+    sender = message_sender(message)
+    mime = build_mime(settings, message, _attachment(db, message))
+    smtp_send(
+        settings,
+        mime,
+        sender,
+        integrations=integration_settings(db),
+    )
 
 
 def send_pending(db: Session, limit: int = BATCH_SIZE, now: Optional[datetime] = None) -> dict:
@@ -278,7 +313,7 @@ def retry(message: EmailMessage) -> None:
     message.last_error = None
 
 
-def send_test(db: Session, to: str, actor_id: Optional[int] = None) -> EmailMessage:
+def send_test(db: Session, to: str, actor_id: Optional[int] = None, sender: Optional[str] = None) -> EmailMessage:
     """Sends a test email right away with the saved settings (even while
     email is switched off) and records it in the outbox. Commits."""
     settings = email_settings(db)
@@ -289,7 +324,8 @@ def send_test(db: Session, to: str, actor_id: Optional[int] = None) -> EmailMess
         ["Your email settings work. Staunch HRMS can send notifications, reminders and payslips from this "
          "mailbox."],
     )
-    message = queue(db, to, "Staunch HRMS test email", html, text, category="TEST", created_by=actor_id)
+    message = queue(db, to, "Staunch HRMS test email", html, text, category="TEST", created_by=actor_id,
+                    sender=sender)
     message.attempts = 1
     try:
         deliver(db, settings, message)

@@ -9,20 +9,24 @@ from app.core.config import settings
 from app.models import Base  # imports every model module, registering metadata
 
 config = context.config
-
 # Multi mode: `alembic -x tenant=<customer code> upgrade head` migrates one
 # customer's database, with that customer's encryption keys in context.
 _tenant_slug = context.get_x_argument(as_dictionary=True).get("tenant")
+
 if _tenant_slug:
     _tenant = tenancy.get_tenant(_tenant_slug)
     _tenant_scope = tenancy.use_tenant(_tenant)
     config.set_main_option("sqlalchemy.url", _tenant.database_url.replace("%", "%%"))
 else:
     if tenancy.is_multi_tenant():
-        raise SystemExit("TENANCY_MODE=multi: name the customer, e.g. alembic -x tenant=acme upgrade head")
+        raise SystemExit(
+            "TENANCY_MODE=multi: name the customer, e.g. alembic -x tenant=acme upgrade head"
+        )
     _tenant_scope = nullcontext()
-    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
-
+    config.set_main_option(
+        "sqlalchemy.url",
+        settings.DATABASE_URL.replace("%", "%%"),
+    )
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core import tenancy
 from app.core.config import settings
 from app.core.db import get_db
+from app.models.access_request import METHOD_EMAIL_OTP, STATUS_APPROVED, AccessRequest
 from app.models.user import ROLE_EMPLOYEE, ROLE_HR, AdminUser
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -62,11 +63,15 @@ def decode_access_token(token: str) -> str:
     return decode_token_claims(token)["sub"]
 
 
-def issue_token(user: AdminUser) -> str:
-    return create_access_token(subject=user.username,
-                               extra_claims={"role": user.role, "tv": user.token_version or 0})
-
-
+def issue_token(user: AdminUser, auth_method: str = "password") -> str:
+    return create_access_token(
+        subject=user.username,
+        extra_claims={
+            "role": user.role,
+            "tv": user.token_version or 0,
+            "auth_method": auth_method,
+        },
+    )
 def revoke_sessions(user: AdminUser) -> None:
     """Every token issued before this stops working at its next request."""
     user.token_version = (user.token_version or 0) + 1
@@ -209,13 +214,24 @@ def user_from_token(db: Session, token: str, method: Optional[str] = None) -> Ad
                                 detail="Staunch support access is read-only.")
         return user
     user = db.query(AdminUser).filter(AdminUser.username == claims["sub"]).first()
+
     if user is None or not user.is_active or login_block_reason(user):
         raise _credentials_exception()
+
     if int(claims.get("tv") or 0) != (user.token_version or 0):
         raise _credentials_exception()
+
+    user._auth_method = claims.get("auth_method", "password")
+    if user._auth_method == "email_otp":
+        # Revoking an Email OTP approval must end sessions that already exist.
+        approved = db.query(AccessRequest.id).filter(
+            AccessRequest.employee_id == user.employee_id,
+            AccessRequest.auth_method == METHOD_EMAIL_OTP,
+            AccessRequest.status == STATUS_APPROVED,
+        ).first()
+        if approved is None:
+            raise _credentials_exception()
     return user
-
-
 def get_current_user(
     request: Request, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
 ) -> AdminUser:
@@ -240,9 +256,17 @@ def require_hr(user: AdminUser = Depends(get_current_user)) -> AdminUser:
 
 
 def require_employee_user(user: AdminUser = Depends(get_current_user)) -> AdminUser:
-    """Any login linked to an employee record (EMPLOYEE role, or an HR user
-    who is also an employee)."""
+    """Allow linked employee sessions authenticated with Microsoft,
+    while enforcing password changes for password-based sessions."""
     if user.employee_id is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Employee access required")
-    _require_password_current(user)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Employee access required",
+        )
+
+    auth_method = getattr(user, "_auth_method", "password")
+
+    if auth_method not in ("microsoft", "microsoft_guest", "email_otp"):
+        _require_password_current(user)
+
     return user

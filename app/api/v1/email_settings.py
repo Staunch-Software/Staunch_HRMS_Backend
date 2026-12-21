@@ -17,12 +17,15 @@ from app.schemas.email import (
     EmailSettingsFields,
     EmailSettingsRead,
     EmailSettingsUpdate,
+    QueuedResult,
     RetryResult,
+    SendEmailRequest,
+    SenderOptions,
     TestEmailRequest,
     TestEmailResult,
 )
 from app.services import audit
-from app.services.email import outbox
+from app.services.email import outbox, senders, template
 from app.services.email.settings import ensure_email_settings
 
 router = APIRouter(tags=["email"])
@@ -79,13 +82,48 @@ def update_email_settings(payload: EmailSettingsUpdate, db: Session = Depends(ge
 
 @router.post("/settings/email/test", response_model=TestEmailResult)
 def send_test_email(payload: TestEmailRequest, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
+    try:
+        senders.resolve_sender(senders.CATEGORY_TEST, payload.sender)
+    except senders.SenderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     audit.record(db, user, "email_settings.test", entity_type="email_settings",
                  summary=f"Sent a test email to {payload.to}")
     try:
-        message = outbox.send_test(db, payload.to, user.id)
+        message = outbox.send_test(db, payload.to, user.id, payload.sender)
     except outbox.SendError as exc:
         return TestEmailResult(ok=False, message=str(exc))
     return TestEmailResult(ok=True, message=f"Test email sent to {payload.to}.", message_id=message.id)
+
+
+@router.get("/email/senders", response_model=SenderOptions)
+def get_senders(user: AdminUser = Depends(require_hr)):
+    return SenderOptions(senders=senders.sender_options(), direct_sender=senders.HR_PERSONAL,
+                         system_sender=senders.HR_DEPARTMENT)
+
+
+@router.post("/email/send", response_model=QueuedResult)
+def send_hr_email(payload: SendEmailRequest, db: Session = Depends(get_db), user: AdminUser = Depends(require_hr)):
+    """Queues an HR announcement (HR picks either sender) or an individual HR
+    message (always Gurunathan's mailbox). The outbox sends and retries it."""
+    announcement = payload.kind == "ANNOUNCEMENT"
+    category = senders.CATEGORY_ANNOUNCEMENT if announcement else senders.CATEGORY_DIRECT
+    try:
+        sender = senders.resolve_sender(category, payload.sender)
+    except senders.SenderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not announcement and len(payload.to) > 1:
+        raise HTTPException(status_code=400, detail="An individual message goes to one person.")
+    recipients = list(dict.fromkeys(str(a).strip().lower() for a in payload.to))
+    paragraphs = [p.strip() for p in payload.body.split("\n") if p.strip()]
+    html, text = template.render(db, payload.subject.strip(), paragraphs)
+    for address in recipients:
+        outbox.queue(db, address, payload.subject.strip(), html, text, category=category, created_by=user.id,
+                     sender=sender)
+    audit.record(db, user, "email.send", entity_type="email",
+                 summary=f"Queued {payload.kind.lower()} email from {sender} to {len(recipients)} recipient(s)",
+                 details={"sender": sender, "recipients": len(recipients), "subject": payload.subject.strip()})
+    db.commit()
+    return QueuedResult(queued=len(recipients), sender=sender)
 
 
 @router.get("/email-messages", response_model=EmailMessageList)

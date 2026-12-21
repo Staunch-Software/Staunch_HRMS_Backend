@@ -7,7 +7,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Resolve .env relative to this file's location (backend/.env), not the
-# process's current working directory — a bare relative path silently finds
+# process's current working directory â€” a bare relative path silently finds
 # nothing (falling back to defaults) whenever this app is launched from
 # somewhere other than the backend/ folder, e.g. via a tool that starts
 # uvicorn with --app-dir from a different cwd.
@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     # --- ICICI Composite Pay API (bulk salary disbursement) -----------------
     # All default to empty/safe values so nothing breaks until the user's
     # ICICI relationship manager provides real onboarding credentials. See
-    # app/services/icici_api/client.py's module docstring — every one of
+    # app/services/icici_api/client.py's module docstring â€” every one of
     # these (except ICICI_BASE_URL/ICICI_ENCRYPTION_ENABLED) MUST be set to a
     # real value from ICICI before any live or UAT-sandbox call can succeed.
     ICICI_API_KEY: str = ""
@@ -103,7 +103,7 @@ class Settings(BaseSettings):
     ICICI_AGGR_ID: str = ""
     ICICI_AGGR_NAME: str = ""
     ICICI_URN: str = ""
-    # UAT sandbox by default — LIVE must never be the accidental default.
+    # UAT sandbox by default â€” LIVE must never be the accidental default.
     ICICI_BASE_URL: str = "https://apibankingonesandbox.icicibank.com"
     # Whether to wrap request/response bodies in the documented hybrid
     # RSA+AES encryption envelope (PDF "ENCRYPTION-DECRYPTION PROCESS",
@@ -116,7 +116,7 @@ class Settings(BaseSettings):
     # ICICI_ENCRYPTION_ENABLED=True). ICICI_RSA_PUBLIC_KEY_PEM encrypts the
     # outgoing session key; ICICI_RSA_PRIVATE_KEY_PEM decrypts ICICI's
     # encrypted responses. Both come from the RSA key-exchange step in
-    # onboarding — not available yet.
+    # onboarding â€” not available yet.
     ICICI_RSA_PUBLIC_KEY_PEM: str = ""
     ICICI_RSA_PRIVATE_KEY_PEM: str = ""
     # The same keys as files instead (easier than multi-line PEM in .env):
@@ -179,6 +179,20 @@ class Settings(BaseSettings):
     EMAIL_OAUTH_TENANT_ID: str = ""
     EMAIL_OAUTH_CLIENT_ID: str = ""
     EMAIL_OAUTH_CLIENT_SECRET: str = ""
+    EMAIL_OTP_SECRET: str = ""
+    EMAIL_OTP_EXPIRE_MINUTES: int = 5
+    EMAIL_OTP_RESEND_SECONDS: int = 60
+    EMAIL_OTP_MAX_ATTEMPTS: int = 5
+    EMAIL_OTP_EMAIL_LIMIT_PER_HOUR: int = 5
+    EMAIL_OTP_IP_LIMIT_PER_HOUR: int = 20
+    # Work accounts on this domain sign in with Microsoft; everyone else uses Email OTP.
+    COMPANY_EMAIL_DOMAIN: str = "staunchtec.com"
+    # Recruitment/onboarding uploads live here, outside any static mount.
+    RECRUITMENT_FILES_DIR: str = "storage/recruitment"
+    RECRUITMENT_MAX_UPLOAD_MB: int = 5
+    # --- Microsoft Entra ID SSO --------------------------------------------
+    MICROSOFT_SSO_TENANT_ID: str = ""
+    MICROSOFT_SSO_CLIENT_ID: str = ""
 
     @property
     def console_hosts(self) -> list[str]:

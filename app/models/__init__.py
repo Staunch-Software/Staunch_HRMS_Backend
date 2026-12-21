@@ -25,8 +25,6 @@ from app.models.variable_pay import VariablePayInput  # noqa: F401
 from app.models.payroll_run import PayrollRun, PayrollRunLineItem  # noqa: F401
 from app.models.company_bank_config import CompanyBankConfig  # noqa: F401
 from app.models.disbursement import DisbursementBatch, DisbursementBatchItem  # noqa: F401
-from app.models.icici_callback import IciciCallback  # noqa: F401
-from app.models.integration import AttendanceIntegration, BankIntegration, OutlookIntegration
 from app.models.attendance import (  # noqa: F401
     AttendanceDaily,
     AttendanceDevice,
@@ -52,6 +50,10 @@ from app.models.audit import AuditLog  # noqa: F401
 from app.models.salary_advance import AdvanceRecovery, SalaryAdvance  # noqa: F401
 from app.models.final_settlement import FinalSettlement, FinalSettlementSettings  # noqa: F401
 from app.models.email import EmailMessage, EmailSettings  # noqa: F401
+from app.models.microsoft_guest_invitation import MicrosoftGuestInvitation  # noqa: F401
+from app.models.microsoft_guest_attempt import MicrosoftGuestAttempt  # noqa: F401
+from app.models.access_request import AccessRequest  # noqa: F401
+from app.models.email_otp import EmailOtp  # noqa: F401
 
 __all__ = [
     "Base",
@@ -110,7 +112,8 @@ __all__ = [
     "FinalSettlementSettings",
     "EmailSettings",
     "EmailMessage",
-    "BankIntegration",
-    "AttendanceIntegration",
-    "OutlookIntegration",
+    "MicrosoftGuestInvitation",
+    "MicrosoftGuestAttempt",
+    "AccessRequest",
+    "EmailOtp",
 ]

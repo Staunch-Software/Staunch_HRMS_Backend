@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 
 from app.api.v1 import (
+    access_requests,
     approval_settings,
     attendance,
     attendance_import,
@@ -55,6 +56,7 @@ from app.recruitment.routes import router as recruitment_router
 # Every router below is HR-only. Each still declares its own
 # get_current_user dependency; require_hr adds the role check on top.
 HR_ROUTERS = (
+    access_requests,
     audit_logs,
     reports,  # before employees: /employees/data-check must not hit /employees/{employee_id}
     employees,
