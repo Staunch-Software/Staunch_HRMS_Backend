@@ -1,0 +1,238 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Appointment Letter</title>
+  <style>
+    @page {
+      size: a4 portrait;
+      margin: 1.8cm;
+      @frame header_frame { -pdf-frame-content: page_header; left: 1.8cm; top: 1cm; width: 17.4cm; height: 2.6cm; }
+      @frame content_frame { left: 1.8cm; top: 3.9cm; width: 17.4cm; height: 22.9cm; }
+      @frame footer_frame { -pdf-frame-content: page_footer; left: 1.8cm; top: 27.4cm; width: 17.4cm; height: 1.2cm; }
+    }
+    body { font-family: Helvetica; font-size: 9.5pt; color: #243247; line-height: 1.35; }
+    table { width: 100%; }
+    .logo { width: 110px; }
+    .company-name { font-size: 15pt; font-weight: bold; color: #17365d; }
+    .company-details { color: #566579; font-size: 8pt; }
+    .confirm { color: #a15c00; font-size: 8pt; font-style: italic; }
+    .rule { border-top: 1.5px solid #b58b45; margin-top: 4px; }
+    .footer { color: #566579; font-size: 8pt; text-align: center; border-top: 0.5px solid #aeb8c5; padding-top: 4px; }
+    .date { text-align: right; margin: 0 0 8px; }
+    h1 { color: #17365d; font-size: 15pt; text-align: center; margin: 4px 0 4px; }
+    .subject { text-align: center; font-weight: bold; margin: 0 0 12px; }
+    h2 { color: #17365d; font-size: 10.5pt; margin: 14px 0 5px; border-bottom: 0.6px solid #aeb8c5; padding-bottom: 2px; -pdf-keep-with-next: true; }
+    h3 { color: #17365d; font-size: 9.5pt; margin: 9px 0 2px; -pdf-keep-with-next: true; }
+    p { margin: 5px 0; text-align: justify; }
+    .grid { border: 0.6px solid #aeb8c5; }
+    .grid td { padding: 4px 7px; border-bottom: 0.5px solid #dce1e8; }
+    .label { width: 20%; color: #566579; }
+    .value { width: 30%; font-weight: bold; }
+    .pay { border: 0.6px solid #aeb8c5; margin: 5px 0 8px; }
+    .pay th { background-color: #edf1f6; color: #17365d; text-align: left; padding: 4px 7px; border-bottom: 0.5px solid #aeb8c5; }
+    .pay td { padding: 4px 7px; border-bottom: 0.5px solid #dce1e8; }
+    .amount { text-align: right; width: 22%; }
+    .subtotal td { font-weight: bold; background-color: #f7f8fa; }
+    .total td { font-weight: bold; background-color: #e3eaf3; color: #17365d; }
+    .note { color: #566579; font-size: 8pt; }
+    ol.terms { padding-left: 20px; margin: 4px 0; }
+    ol.terms li { margin-bottom: 4px; }
+    .signatures { margin-top: 18px; }
+    .signatures td { width: 50%; vertical-align: top; padding: 4px 14px 0 0; }
+    .signature-space { height: 38px; }
+    .signature-line { border-top: 0.7px solid #566579; padding-top: 4px; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div id="page_header">
+    <table>
+      <tr>
+        <td style="width: 24%;"><img class="logo" src="{{ company.logo }}" alt="Company logo"></td>
+        <td style="width: 76%;">
+          <div class="company-name">{{ company.name }}</div>
+          {% if company.address %}<div class="company-details">{{ company.address }}</div>{% else %}<div class="confirm">[Registered office address &ndash; to be confirmed in Payslip Settings]</div>{% endif %}
+          {% if company.cin or company.gstin %}
+          <div class="company-details">{% if company.cin %}CIN: {{ company.cin }}{% endif %}{% if company.cin and company.gstin %} | {% endif %}{% if company.gstin %}GSTIN: {{ company.gstin }}{% endif %}</div>
+          {% else %}<div class="confirm">[CIN / GSTIN &ndash; to be confirmed in Payslip Settings]</div>{% endif %}
+        </td>
+      </tr>
+    </table>
+    <div class="rule"></div>
+  </div>
+  <div id="page_footer">
+    <div class="footer">{{ company.name }} &nbsp;|&nbsp; Appointment Letter &ndash; {{ employee.name }} ({{ employee.code }}) &nbsp;|&nbsp; Confidential &nbsp;|&nbsp; Page <pdf:pagenumber> of <pdf:pagecount></div>
+  </div>
+
+  <p class="date"><strong>Date:</strong> {{ issue_date }}</p>
+  <h1>APPOINTMENT LETTER</h1>
+  <p class="subject">Appointment as {{ employee.designation }}</p>
+
+  <p>To,<br><strong>{{ employee.name }}</strong><br>Employee ID: {{ employee.code }}{% if employee.address %}<br>{{ employee.address }}{% endif %}{% if employee.personal_email %}<br>{{ employee.personal_email }}{% endif %}</p>
+  <p>Dear {{ employee.name }},</p>
+  <p>We are pleased to appoint you as <strong>{{ employee.designation }}</strong> in the {{ employee.department }} department of {{ company.name }} (the &ldquo;Company&rdquo;), with effect from <strong>{{ employee.joining_date }}</strong>, on the terms set out in this letter.</p>
+
+  <h2>Employment Details</h2>
+  <table class="grid">
+    <tr>
+      <td class="label">Employee name</td><td class="value">{{ employee.name }}</td>
+      <td class="label">Employee ID</td><td class="value">{{ employee.code }}</td>
+    </tr>
+    <tr>
+      <td class="label">Designation</td><td class="value">{{ employee.designation }}</td>
+      <td class="label">Department</td><td class="value">{{ employee.department }}</td>
+    </tr>
+    <tr>
+      <td class="label">Date of joining</td><td class="value">{{ employee.joining_date }}</td>
+      <td class="label">Work location</td><td class="value">{{ employee.work_location }}</td>
+    </tr>
+    <tr>
+      <td class="label">Employment type</td><td class="value">{{ employee.employment_type }}</td>
+      <td class="label">Reporting manager</td><td class="value">{{ employee.reporting_manager }}</td>
+    </tr>
+    <tr>
+      <td class="label">Probation period</td><td class="value">{{ probation_period }}</td>
+      <td class="label">Notice period</td><td class="value">{{ notice_period }}</td>
+    </tr>
+    {% if working_hours %}
+    <tr>
+      <td class="label">Working hours</td><td class="value" colspan="3">{{ working_hours }}</td>
+    </tr>
+    {% endif %}
+  </table>
+
+  {% if compensation.available %}
+  <h2>Compensation</h2>
+  {% if compensation.structured %}
+  <p class="note">All amounts are in {{ compensation.currency }}.</p>
+  <table class="pay">
+    <tr><th>Component</th><th class="amount">Monthly</th><th class="amount">Annual</th></tr>
+    {% for row in compensation.earnings %}
+    <tr><td>{{ row.name }}</td><td class="amount">{{ row.monthly }}</td><td class="amount">{{ row.annual }}</td></tr>
+    {% endfor %}
+    <tr class="subtotal"><td>Gross salary</td><td class="amount">{{ compensation.gross_monthly }}</td><td class="amount">{{ compensation.gross_annual }}</td></tr>
+    {% for row in compensation.employer_contributions %}
+    <tr><td>{{ row.name }}</td><td class="amount">{{ row.monthly }}</td><td class="amount">{{ row.annual }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td>Cost to Company (CTC)</td><td class="amount">{{ compensation.monthly_total }}</td><td class="amount">{{ compensation.annual_total }}</td></tr>
+  </table>
+  {% if compensation.employee_deductions %}
+  <table class="pay">
+    <tr><th>Statutory deductions from your salary (not part of CTC)</th><th class="amount">Monthly</th><th class="amount">Annual</th></tr>
+    {% for row in compensation.employee_deductions %}
+    <tr><td>{{ row.name }}</td><td class="amount">{{ row.monthly }}</td><td class="amount">{{ row.annual }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if compensation.ctc_policy %}<p class="note">{{ compensation.ctc_policy }}</p>{% endif %}
+  {% else %}
+  {% if compensation.monthly_total or compensation.monthly_components %}
+  <table class="pay">
+    <tr><th colspan="2">Monthly compensation{% if compensation.currency %} ({{ compensation.currency }}){% endif %}</th></tr>
+    {% for component in compensation.monthly_components %}
+    <tr><td>{{ component.name }}</td><td class="amount">{{ component.amount }}</td></tr>
+    {% endfor %}
+    {% if compensation.monthly_total %}
+    <tr class="total"><td>Total monthly compensation</td><td class="amount">{{ compensation.monthly_total }}</td></tr>
+    {% endif %}
+  </table>
+  {% endif %}
+  {% if compensation.annual_total or compensation.annual_components %}
+  <table class="pay">
+    <tr><th colspan="2">Annual compensation{% if compensation.currency %} ({{ compensation.currency }}){% endif %}</th></tr>
+    {% for component in compensation.annual_components %}
+    <tr><td>{{ component.name }}</td><td class="amount">{{ component.amount }}</td></tr>
+    {% endfor %}
+    {% if compensation.annual_total %}
+    <tr class="total"><td>Total annual compensation</td><td class="amount">{{ compensation.annual_total }}</td></tr>
+    {% endif %}
+  </table>
+  {% endif %}
+  {% endif %}
+  {% endif %}
+
+  <!--
+    FIXED COMPANY CLAUSES (1-16). Part of the version-controlled, approved template content.
+    They are never read from HR input. DRAFT WORDING: it must be reviewed and approved by authorised
+    Staunch Technologies HR / legal before this template is provisioned. Any change requires a new
+    template version; letters already generated keep the exact template content they were created with.
+    Specific values (hours, leave, probation, notice, benefits) are deliberately not stated here; they
+    come from the employment details above or from the Company's approved policies.
+  -->
+  <h2>Terms and Conditions of Employment</h2>
+  <p>This appointment is subject to the following terms and conditions.</p>
+
+  <h3>1. Appointment and Designation</h3>
+  <p>You are appointed to the designation and department stated in the Employment Details above, effective from the date of joining stated there. The Company may assign you duties, responsibilities and reporting arrangements appropriate to your role from time to time in accordance with its business requirements and policies.</p>
+
+  <h3>2. Place of Work</h3>
+  <p>Your initial place of work is stated in the Employment Details. The Company may require you to work at other locations, client sites or remotely, as permitted by its policies and applicable law.</p>
+
+  <h3>3. Probation and Confirmation</h3>
+  <p>Your appointment is subject to the probation period stated in the Employment Details. Confirmation is subject to a satisfactory review of your performance, conduct and suitability for the role. The Company's applicable policy governs any extension of probation and the terms applicable during probation.</p>
+
+  <h3>4. Working Hours and Attendance</h3>
+  <p>Your working hours, where stated in the Employment Details, and your attendance obligations are as set out in the Company's attendance and working-hours policy as in force from time to time. You are required to record your attendance accurately and to follow the applicable procedures for leave and absence.</p>
+
+  <h3>5. Compensation and Benefits</h3>
+  <p>Your compensation is set out in the Compensation section of this letter. Statutory and other deductions are made as required by applicable law and Company policy. Any benefits, allowances or incentives that are not stated in this letter are governed by the Company's applicable policies.</p>
+
+  <h3>6. Leave and Holidays</h3>
+  <p>Your leave and holiday entitlements are governed by the Company's leave and holiday policies and applicable law, as in force from time to time.</p>
+
+  <h3>7. Duties and Responsibilities</h3>
+  <p>You are expected to perform the duties of your role diligently, honestly and to the best of your ability, to follow the lawful instructions of your reporting manager and the Company, and to act in the Company's interests while employed.</p>
+
+  <h3>8. Confidentiality and Non-Disclosure</h3>
+  <p>During and after your employment you must keep confidential, and must not use or disclose except as required for your duties or by law, any non-public information of the Company, its clients, partners and employees that you learn through your employment. Further confidentiality or non-disclosure agreements may be required by the Company.</p>
+
+  <h3>9. Company Property and Information Security</h3>
+  <p>You must use Company assets, systems, data and accounts only for authorised purposes, comply with the Company's information security policies, and protect credentials and information entrusted to you. All Company property, documents and data in your possession must be returned when your employment ends or when requested.</p>
+
+  <h3>10. Intellectual Property Rights</h3>
+  <p>Subject to applicable law and any separate written agreement, work, inventions and materials created by you in the course of your employment or using Company resources are to be treated in accordance with the Company's intellectual property policy.</p>
+
+  <h3>11. Code of Conduct and Disciplinary Matters</h3>
+  <p>You must comply with the Company's code of conduct and workplace policies. Breach of these terms or policies may lead to disciplinary action in accordance with the Company's disciplinary procedure and applicable law.</p>
+
+  <h3>12. Conflict of Interest and Outside Employment</h3>
+  <p>You must promptly disclose any actual or potential conflict of interest. Unless the Company has given prior written permission under its policy, you must not take up other employment, business or engagement that conflicts with your duties or the Company's interests.</p>
+
+  <h3>13. Termination and Notice Period</h3>
+  <p>Either party may end the employment by giving the notice period stated in the Employment Details, or as provided by the Company's policy and applicable law. The Company may take action in accordance with its policies and applicable law in cases of serious misconduct. On separation you must complete the Company's exit and handover procedures.</p>
+
+  <h3>14. Company Policies and Amendments</h3>
+  <p>Your employment is governed by this letter and the Company's policies, as made available to you and amended from time to time. The Company may update its policies and these terms in accordance with applicable law, and will communicate material changes to you.</p>
+
+  <h3>15. Employee Declaration</h3>
+  <p>By accepting this appointment you declare that the information and documents you have given to the Company are true, complete and not misleading, and that you will inform the Company promptly of any change. The Company may act in accordance with its policies and applicable law if any information is found to be false or misleading.</p>
+
+  <h3>16. Acceptance of Appointment</h3>
+  <p>Please sign and return a copy of this letter to confirm that you have read, understood and accepted this appointment and these terms and conditions.</p>
+
+  {% if other_conditions or terms %}
+  <h2>Additional Conditions</h2>
+  <p class="note">The following conditions apply specifically to this appointment in addition to the terms above.</p>
+  <ol class="terms">
+    {% for term in other_conditions %}<li>{{ term }}</li>{% endfor %}
+    {% for term in terms %}<li>{{ term }}</li>{% endfor %}
+  </ol>
+  {% endif %}
+  <table class="signatures">
+    <tr>
+      <td>
+        <p><strong>For {{ company.name }}</strong></p>
+        <div class="signature-space"></div>
+        <div class="signature-line">{{ signatory_name }}</div>
+        <p>{{ signatory_title }}<br><span class="note">Authorized signatory</span></p>
+      </td>
+      <td>
+        <p><strong>Acknowledgement and acceptance</strong></p>
+        <div class="signature-space"></div>
+        <div class="signature-line">{{ employee.name }}</div>
+        <p>Employee ID: {{ employee.code }}<br>Date: ____________________</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
