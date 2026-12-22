@@ -27,6 +27,7 @@ class CurrentUserResponse(BaseModel):
     employee_name: Optional[str] = None
     employee_code: Optional[str] = None
     has_reports: bool = False
+    has_direct_reports: bool = False
     must_change_password: bool = False
     last_login_at: Optional[datetime] = None
     # Set only for a Staunch support session: {staff, read_only, expires_at}.

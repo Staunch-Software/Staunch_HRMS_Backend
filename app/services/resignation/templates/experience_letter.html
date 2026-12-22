@@ -1,0 +1,17 @@
+{% extends "letter_base.html" %}
+{% block title %}EXPERIENCE LETTER{% endblock %}
+{% block body %}
+<p>This is to certify that <b>{{ d.employee_name }}</b> (Employee ID: {{ d.employee_code }}) was employed with
+{{ company.name }}{% if d.designation %} as <b>{{ d.designation }}</b>{% endif %}{% if d.department %} in the
+<b>{{ d.department }}</b> department{% endif %}.</p>
+<table class="facts">
+  <tr><td class="lbl">Employee name</td><td class="val">{{ d.employee_name }}</td></tr>
+  {% if d.designation %}<tr><td class="lbl">Designation</td><td class="val">{{ d.designation }}</td></tr>{% endif %}
+  {% if d.department %}<tr><td class="lbl">Department</td><td class="val">{{ d.department }}</td></tr>{% endif %}
+  {% if d.date_of_joining %}<tr><td class="lbl">Employment start date</td><td class="val">{{ d.date_of_joining }}</td></tr>{% endif %}
+  <tr><td class="lbl">Employment end date</td><td class="val">{{ d.last_working_day }}</td></tr>
+  {% if d.duration %}<tr><td class="lbl">Duration of employment</td><td class="val">{{ d.duration }}</td></tr>{% endif %}
+</table>
+<p>During this period, {{ d.employee_name }} was associated with the company in the above capacity. This letter is
+issued on request, to confirm the employment details stated above.</p>
+{% endblock %}

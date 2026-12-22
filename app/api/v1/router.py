@@ -9,6 +9,7 @@ from app.api.v1 import (
     attendance_settings,
     audit_logs,
     auth,
+    bank_change_admin,
     dashboard,
     data_imports,
     disbursement,
@@ -23,9 +24,11 @@ from app.api.v1 import (
     integrations,
     leave_admin,
     me,
+    me_bank_change,
     me_leave,
     me_mobile,
     me_regularization,
+    me_resignation,
     me_wfh,
     mobile_attendance_admin,
     notifications,
@@ -40,6 +43,7 @@ from app.api.v1 import (
     payslips,
     regularization_admin,
     reports,
+    resignation_admin,
     salary_advances,
     salary_components,
     salary_structure,
@@ -95,6 +99,8 @@ HR_ROUTERS = (
     team_calendar,
     salary_advances,
     final_settlements,
+    resignation_admin,
+    bank_change_admin,
 )
 
 # Routers that belong to a module: 403 while the customer has it switched
@@ -102,7 +108,8 @@ HR_ROUTERS = (
 MODULE_OF = {
     "payroll": (salary_components, pay_schedules, pay_groups, salary_structure, statutory, variable_inputs,
                 payroll_runs, payroll_run_uploads, payroll_import, disbursement, payroll_settings, payslips,
-                payslip_emails, salary_advances, final_settlements, appointment_letters),
+                payslip_emails, salary_advances, final_settlements, appointment_letters, bank_change_admin,
+                me_bank_change),
     "leave": (leave_admin, wfh_admin, me_leave, me_wfh, team_calendar),
     "attendance": (attendance, attendance_import, attendance_settings, attendance_monthly,
                    mobile_attendance_admin, regularization_admin, me_regularization, me_mobile),
@@ -127,6 +134,8 @@ api_router.include_router(me_leave.router, dependencies=_deps(me_leave))
 api_router.include_router(me_wfh.router, dependencies=_deps(me_wfh))
 api_router.include_router(me_regularization.router, dependencies=_deps(me_regularization))
 api_router.include_router(me_mobile.router, dependencies=_deps(me_mobile))
+api_router.include_router(me_resignation.router, dependencies=_deps(me_resignation))
+api_router.include_router(me_bank_change.router, dependencies=_deps(me_bank_change))
 api_router.include_router(appointment_letters.me_router, dependencies=_deps(appointment_letters))
 api_router.include_router(payslips.me_router, dependencies=_deps(payslips))
 api_router.include_router(team_calendar.me_router, dependencies=_deps(team_calendar))
