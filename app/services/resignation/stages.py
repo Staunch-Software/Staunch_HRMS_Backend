@@ -139,9 +139,11 @@ def build_stages(db: Session, r: ResignationRequest, names) -> tuple[list[dict],
     stages.append(_checklist_stage("handover", r, (CAT_HANDOVER, CAT_WORK), names))
     stages.append(_checklist_stage("asset_clearance", r, (CAT_ASSET, CAT_ACCESS), names))
 
-    # Final settlement (the existing module; nothing is copied here)
+    # Final settlement (the existing module; nothing is copied here). Part of Payroll.
     settlement = flow.latest_settlement(db, r.employee_id) if approved else None
-    if settlement is None:
+    if not flow.settlement_required():
+        final = None
+    elif settlement is None:
         final = _stage("final_settlement", NOT_STARTED if not approved else WAITING,
                        detail=None if not approved else "HR has not started the final settlement")
     elif settlement.status in (FS_APPROVED, FS_PAID):
@@ -153,7 +155,8 @@ def build_stages(db: Session, r: ResignationRequest, names) -> tuple[list[dict],
     else:
         final = _stage("final_settlement", ACTIVE, actor=settlement.calculated_by,
                        detail="Draft" if settlement.status == FS_DRAFT else settlement.status)
-    stages.append(final)
+    if final is not None:
+        stages.append(final)
 
     # Letters
     docs = flow.active_documents(r)

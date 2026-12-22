@@ -87,6 +87,34 @@ def submitted(db: Session, r: BankChangeRequest, actor: AdminUser) -> None:
             f"{person} submitted bank change request {r.request_no}. It awaits HR approval.",
             link_hr(r), exclude=[actor.id],
         )
+    with guarded(db, f"{T_SUBMITTED} alert"):
+        _queue_security_alert(db, r)
+
+
+SUBMITTED_SUBJECT = "A request to change your salary bank account was made"
+
+
+def _queue_security_alert(db: Session, r: BankChangeRequest) -> None:
+    """A stolen portal login could redirect the salary, so the employee hears of every request at once,
+    on every address on file. Sent whenever email is set up; the notification toggles do not apply."""
+    employee = r.employee
+    addresses = list(dict.fromkeys(a for a in (_address(employee.personal_email), _address(employee.work_email)) if a))
+    settings = email_settings(db)
+    if not addresses or not can_send(settings):
+        return
+    html, text = template.render(db, SUBMITTED_SUBJECT, [
+        f"Hi {_display_name(employee)},",
+        f"A request ({r.request_no}) to pay your salary into a new bank account was submitted from your "
+        "Employee Portal login.",
+        f"New account: {r.new_bank_name}, {mask_account(r.new_account_number)}",
+        "If you made this request, no action is needed; HR will review it.",
+        "If you did not, contact HR immediately and change your portal password.",
+        "Regards,",
+        "HR Team",
+    ], link=EMPLOYEE_LINK, link_label="Open Employee Portal")
+    for address in addresses:
+        queue(db, address, SUBMITTED_SUBJECT, html, text, category=T_SUBMITTED, related_type=EMAIL_RELATED_TYPE,
+              related_id=r.id, employee_id=r.employee_id)
 
 
 def approved(db: Session, r: BankChangeRequest) -> None:

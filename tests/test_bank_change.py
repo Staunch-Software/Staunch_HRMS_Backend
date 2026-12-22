@@ -92,9 +92,13 @@ def notifications(w, who, type_prefix="BANK_CHANGE"):
                                             Notification.type.like(f"{type_prefix}%")).all())
 
 
-def emails(w):
+def emails(w, category=None):
+    """Decision emails by default; pass category="BANK_CHANGE_SUBMITTED" for the security alerts."""
     w.db.expire_all()
-    return w.db.query(EmailMessage).filter(EmailMessage.related_type == "bank_change").order_by(EmailMessage.id).all()
+    rows = w.db.query(EmailMessage).filter(EmailMessage.related_type == "bank_change").order_by(EmailMessage.id).all()
+    if category is None:
+        return [m for m in rows if m.category != "BANK_CHANGE_SUBMITTED"]
+    return [m for m in rows if m.category == category]
 
 
 # --- submission ------------------------------------------------------------------
@@ -321,6 +325,28 @@ def test_submission_notifies_hr(w):
     assert hr_ids and w.users["employee"].id not in hr_ids
 
 
+def test_submission_alerts_the_employee_on_every_address(w):
+    enable_email(w.db)
+    rid = submit(w).json()["id"]
+    alerts = emails(w, "BANK_CHANGE_SUBMITTED")
+    assert sorted(m.to_address for m in alerts) == ["ravi.personal@example.com", "ravi.work@example.com"]
+    assert all(m.related_id == str(rid) for m in alerts)
+    body = alerts[0].text
+    assert "did not" in body and "contact HR" in body and NEW_NUMBER not in body + alerts[0].html
+    assert NEW_NUMBER[-4:] in body
+
+
+def test_submission_alert_ignores_the_notification_toggles(w):
+    enable_email(w.db)
+    settings = ensure_email_settings(w.db)
+    settings.notify_request_decided = False
+    if hasattr(settings, "notify_request_submitted"):
+        settings.notify_request_submitted = False
+    w.db.commit()
+    submit(w)
+    assert len(emails(w, "BANK_CHANGE_SUBMITTED")) == 2
+
+
 def test_approval_creates_in_app_notification_and_email(w):
     enable_email(w.db)
     rid = submit(w).json()["id"]
@@ -384,10 +410,12 @@ def test_email_delivery_failure_does_not_undo_the_approval(w, monkeypatch):
     enable_email(w.db)
     rid = submit(w).json()["id"]
     assert w.call("post", f"{HR}/{rid}/approve", None, json={}).status_code == 200
+    w.db.query(EmailMessage).filter(EmailMessage.category == "BANK_CHANGE_SUBMITTED").delete()
+    w.db.commit()
 
     sent = []
 
-    def failing(settings, mime):
+    def failing(settings, mime, integrations=None):
         raise smtplib.SMTPServerDisconnected("mail server is down")
 
     monkeypatch.setattr(outbox, "smtp_send", failing)
@@ -403,7 +431,7 @@ def test_email_delivery_failure_does_not_undo_the_approval(w, monkeypatch):
     assert detail["emails"][0]["status"] == "QUEUED" and detail["emails"][0]["attempts"] == 1
 
     # The outbox retries once the mail server is back.
-    monkeypatch.setattr(outbox, "smtp_send", lambda settings, mime: sent.append(mime))
+    monkeypatch.setattr(outbox, "smtp_send", lambda settings, mime, integrations=None: sent.append(mime))
     assert outbox.send_pending(w.db)["sent"] == 1
     assert emails(w)[0].status == STATUS_SENT and sent[0]["To"] == "ravi.personal@example.com"
     assert "XXXX5544" in sent[0].get_body(("plain",)).get_content()

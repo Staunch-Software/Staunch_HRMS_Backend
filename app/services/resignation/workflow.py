@@ -10,6 +10,7 @@ from typing import Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import tenancy
 from app.models.employee import Employee
 from app.models.final_settlement import FS_APPROVED, FS_OPEN_STATUSES, FS_PAID, FinalSettlement
 from app.models.resignation import (
@@ -115,6 +116,11 @@ def record_event(db: Session, r: ResignationRequest, event: str, actor: Optional
 def _not_self(user: AdminUser, r: ResignationRequest, action: str) -> None:
     if user.employee_id is not None and user.employee_id == r.employee_id:
         raise ResignationError(f"You cannot {action} your own resignation.", 403)
+
+
+def settlement_required() -> bool:
+    """Final Settlement is part of Payroll; without Payroll the exit does not wait for one."""
+    return tenancy.module_enabled("payroll")
 
 
 # --- lookups --------------------------------------------------------------------
@@ -318,6 +324,7 @@ def _require_exit_in_progress(r: ResignationRequest) -> None:
 def update_exit_details(db: Session, r: ResignationRequest, user: AdminUser, remarks: Optional[str],
                         confirmed_last_working_day: Optional[date], notice_period_days: Optional[int],
                         notice_start_date: Optional[date]) -> ResignationRequest:
+    _not_self(user, r, "change the exit details of")
     _require_exit_in_progress(r)
     lwd = confirmed_last_working_day or r.confirmed_last_working_day
     start = notice_start_date or r.notice_start_date
@@ -354,6 +361,7 @@ def _check_responsible(db: Session, employee_id: Optional[int]) -> None:
 def add_exit_item(db: Session, r: ResignationRequest, user: AdminUser, category: str, title: str,
                   description: Optional[str], responsible_employee_id: Optional[int],
                   responsible_name: Optional[str]) -> ResignationExitItem:
+    _not_self(user, r, "change the exit checklist of")
     _require_exit_in_progress(r)
     if category not in EXIT_CATEGORIES:
         raise ResignationError(f"category must be one of {', '.join(EXIT_CATEGORIES)}.", 422)
@@ -369,6 +377,7 @@ def add_exit_item(db: Session, r: ResignationRequest, user: AdminUser, category:
 
 
 def update_exit_item(db: Session, r: ResignationRequest, user: AdminUser, item_id: int, values: dict) -> ResignationExitItem:
+    _not_self(user, r, "change the exit checklist of")
     _require_exit_in_progress(r)
     item = _item(r, item_id)
     if "responsible_employee_id" in values:
@@ -391,6 +400,7 @@ def update_exit_item(db: Session, r: ResignationRequest, user: AdminUser, item_i
 
 
 def delete_exit_item(db: Session, r: ResignationRequest, user: AdminUser, item_id: int) -> None:
+    _not_self(user, r, "change the exit checklist of")
     _require_exit_in_progress(r)
     item = _item(r, item_id)
     record_event(db, r, "EXIT_ITEM_REMOVED", user, from_status=r.status, to_status=r.status, remarks=item.title)
@@ -424,6 +434,8 @@ def exit_blockers(db: Session, r: ResignationRequest) -> list[str]:
         blockers.append(f"{len(pending)} exit checklist item(s) are still pending.")
     if not documents_published(r):
         blockers.append("The relieving and experience letters are not both published.")
+    if not settlement_required():
+        return blockers
     settlement = latest_settlement(db, r.employee_id)
     if settlement is None:
         blockers.append("The final settlement has not been created.")
@@ -433,6 +445,7 @@ def exit_blockers(db: Session, r: ResignationRequest) -> list[str]:
 
 
 def complete_exit(db: Session, r: ResignationRequest, user: AdminUser, remarks: Optional[str]) -> ResignationRequest:
+    _not_self(user, r, "complete the exit of")
     _require_exit_in_progress(r)
     blockers = exit_blockers(db, r)
     if blockers:

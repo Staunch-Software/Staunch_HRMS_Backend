@@ -744,3 +744,46 @@ def test_only_published_letters_can_be_emailed(w, sink):
     assert w.call("post", f"{URL}/{rid}/documents/{docs['RELIEVING']}/send-email", None).status_code == 409
     assert w.call("post", f"{URL}/{rid}/documents/{docs['RELIEVING']}/send-email", "employee").status_code in (401, 403)
     assert sink.messages == []
+
+
+def test_hr_cannot_run_the_exit_of_their_own_resignation(w, client, db_session):
+    hr_emp = make_employee(db_session, "H2", "Hema")
+    make_user(db_session, "hr_self", hr_emp, role="HR")
+    w.tokens["hr_self"] = token_for(client, "hr_self")
+    rid = w.call("post", f"{ME}/resignations", "hr_self",
+                 json={"proposed_last_working_day": w.lwd, "reason": "Moving"}).json()["id"]
+    assert w.call("post", f"{URL}/{rid}/approve", "hr2", json={"notice_period_days": 30}).status_code == 200
+
+    mine = w.call("get", f"{URL}/{rid}", "hr_self").json()
+    assert not any(mine["actions"][key] for key in (
+        "can_edit_exit_details", "can_manage_exit_items", "can_generate_documents", "can_complete_exit"))
+    item_id = mine["exit_items"][0]["id"]
+    for method, path, body in (
+        ("put", "exit-details", {"notice_period_days": 1}),
+        ("post", "exit-items", {"category": "ASSET", "title": "Laptop"}),
+        ("put", f"exit-items/{item_id}", {"status": "COMPLETED"}),
+        ("delete", f"exit-items/{item_id}", None),
+        ("post", "documents", {"doc_type": "RELIEVING", "fields": {}}),
+        ("post", "complete-exit", {}),
+    ):
+        kwargs = {} if body is None else {"json": body}
+        resp = w.call(method, f"{URL}/{rid}/{path}", "hr_self", **kwargs)
+        assert resp.status_code == 403, (path, resp.text)
+        assert "your own resignation" in resp.json()["detail"]
+    assert w.call("put", f"{URL}/{rid}/exit-items/{item_id}", "hr2",
+                  json={"status": "COMPLETED"}).status_code == 200
+
+
+def test_exit_completes_without_a_settlement_when_payroll_is_off(w, monkeypatch):
+    from app.core import tenancy
+
+    monkeypatch.setattr(tenancy, "module_enabled", lambda name: name != "payroll")
+    rid, docs = publish_letters(w, "employee", "manager")
+    for doc_id in docs.values():
+        assert w.call("post", f"{URL}/{rid}/documents/{doc_id}/publish", None, json={}).status_code == 200
+    ready = w.call("get", f"{URL}/{rid}", None).json()
+    assert ready["exit_blockers"] == []
+    assert ready["actions"]["can_start_settlement"] is False and ready["actions"]["can_complete_exit"] is True
+    assert "final_settlement" not in {s["key"] for s in ready["stages"]}
+    done = w.call("post", f"{URL}/{rid}/complete-exit", None, json={})
+    assert done.status_code == 200 and done.json()["status"] == "EXIT_COMPLETED"

@@ -176,6 +176,7 @@ def preview(db: Session, r: ResignationRequest, doc_type: str, fields: dict) -> 
 
 def generate(db: Session, r: ResignationRequest, user: AdminUser, doc_type: str, fields: dict) -> ResignationDocument:
     _check_type(doc_type)
+    flow._not_self(user, r, "prepare the letters of")
     _require_ready(r)
     fields = clean_fields(fields)
     fields.setdefault("letter_date", date.today().isoformat())
@@ -198,6 +199,7 @@ def generate(db: Session, r: ResignationRequest, user: AdminUser, doc_type: str,
 
 def update_fields(db: Session, r: ResignationRequest, user: AdminUser, doc: ResignationDocument,
                   fields: dict) -> ResignationDocument:
+    flow._not_self(user, r, "prepare the letters of")
     _require_ready_for_edit(r)
     if doc.status not in EDITABLE_STATUSES:
         raise ResignationError("Only a draft or returned letter can be edited.", 409)
@@ -218,6 +220,7 @@ def _require_ready_for_edit(r: ResignationRequest) -> None:
 
 
 def send_for_approval(db: Session, r: ResignationRequest, user: AdminUser) -> list[ResignationDocument]:
+    flow._not_self(user, r, "prepare the letters of")
     _require_ready_for_edit(r)
     current = flow.active_documents(r)
     missing = [DOC_LABELS[t] for t in DOC_TYPES if t not in current]

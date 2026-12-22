@@ -149,15 +149,16 @@ def _actions(db: Session, r: ResignationRequest, role: str, user: AdminUser, blo
     return {
         "can_approve": r.status == RS_PENDING_HR and not own,
         "can_reject": r.status == RS_PENDING_HR and not own,
-        "can_edit_exit_details": in_exit,
-        "can_manage_exit_items": in_exit,
-        "can_generate_documents": ready_for_docs and all(
+        "can_edit_exit_details": in_exit and not own,
+        "can_manage_exit_items": in_exit and not own,
+        "can_generate_documents": ready_for_docs and not own and all(
             current.get(t) is None or current[t].status in docs_service.EDITABLE_STATUSES for t in DOC_TYPES),
-        "can_send_documents": in_exit and len(current) == len(DOC_TYPES)
+        "can_send_documents": in_exit and not own and len(current) == len(DOC_TYPES)
                               and any(d.status == DS_DRAFT for d in current.values()),
         "can_publish_documents": any(d.status == DS_PENDING_HR for d in current.values()) and not own,
-        "can_start_settlement": in_exit and flow.latest_settlement(db, r.employee_id) is None,
-        "can_complete_exit": in_exit and not blockers,
+        "can_start_settlement": in_exit and flow.settlement_required()
+                                and flow.latest_settlement(db, r.employee_id) is None,
+        "can_complete_exit": in_exit and not own and not blockers,
     }
 
 
