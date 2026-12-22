@@ -102,7 +102,7 @@ HR_ROUTERS = (
 MODULE_OF = {
     "payroll": (salary_components, pay_schedules, pay_groups, salary_structure, statutory, variable_inputs,
                 payroll_runs, payroll_run_uploads, payroll_import, disbursement, payroll_settings, payslips,
-                payslip_emails, salary_advances, final_settlements),
+                payslip_emails, salary_advances, final_settlements, appointment_letters),
     "leave": (leave_admin, wfh_admin, me_leave, me_wfh, team_calendar),
     "attendance": (attendance, attendance_import, attendance_settings, attendance_monthly,
                    mobile_attendance_admin, regularization_admin, me_regularization, me_mobile),
@@ -127,7 +127,7 @@ api_router.include_router(me_leave.router, dependencies=_deps(me_leave))
 api_router.include_router(me_wfh.router, dependencies=_deps(me_wfh))
 api_router.include_router(me_regularization.router, dependencies=_deps(me_regularization))
 api_router.include_router(me_mobile.router, dependencies=_deps(me_mobile))
-api_router.include_router(appointment_letters.me_router)
+api_router.include_router(appointment_letters.me_router, dependencies=_deps(appointment_letters))
 api_router.include_router(payslips.me_router, dependencies=_deps(payslips))
 api_router.include_router(team_calendar.me_router, dependencies=_deps(team_calendar))
 api_router.include_router(salary_advances.me_router, dependencies=_deps(salary_advances))

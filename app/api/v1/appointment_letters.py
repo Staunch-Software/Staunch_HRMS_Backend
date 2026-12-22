@@ -26,7 +26,7 @@ from app.models.appointment_letter import (
 from app.models.employee import Employee
 from app.models.user import AdminUser
 from app.services import audit
-from app.services.appointment_letter import delivery, hr_input, payroll_compensation, workflow
+from app.services.appointment_letter import delivery, hr_input, payroll_compensation, provisioning, workflow
 from app.services.appointment_letter.hr_input import AppointmentLetterValidationError
 from app.services.appointment_letter.preview import (
     _preview_signing_key, generate_draft_pdf, preview_draft_pdf, submit_previewed_draft,
@@ -164,6 +164,36 @@ def templates(db: Session = Depends(get_db)):
         "template_code": t.template_code, "content_sha256": t.content_sha256,
         "approved_by": t.approved_by_username, "approved_at": t.approved_at,
     } for t in rows]
+
+
+@router.get("/templates/standard")
+def standard_template(response: Response, db: Session = Depends(get_db), actor: AdminUser = Depends(require_hr)):
+    """The built-in wording, previewed with sample values and this company's details, and whether
+    this company's HR has approved it."""
+    approved = provisioning.standard_template_status(db)
+    try:
+        pdf = render_template_preview_pdf(provisioning.load_template_content(), provisioning.SAMPLE_EMPLOYEE,
+                                          provisioning.SAMPLE_COMPENSATION, provisioning.SAMPLE_TERMS,
+                                          payslip_settings(db))
+    except AppointmentLetterRenderError as exc:
+        _error(exc)
+    response.headers["Cache-Control"] = "no-store"
+    return {"name": provisioning.TEMPLATE_NAME, "approved": approved is not None,
+            "version_number": approved.version_number if approved else None,
+            "approved_by": approved.approved_by_username if approved else None,
+            "approved_at": approved.approved_at if approved else None,
+            "pdf_base64": base64.b64encode(pdf).decode("ascii")}
+
+
+@router.post("/templates/standard/approve")
+def approve_standard_template(db: Session = Depends(get_db), actor: AdminUser = Depends(require_hr)):
+    """HR approves the built-in wording for this company; the login is recorded as approver."""
+    try:
+        result = provisioning.provision_initial_template(db, actor)
+    except provisioning.TemplateProvisioningError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    db.commit()
+    return {"id": result.template.id, "version_number": result.template.version_number, "action": result.action}
 
 
 class TemplatePreviewInput(BaseModel):

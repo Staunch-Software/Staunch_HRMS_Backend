@@ -161,6 +161,8 @@ class Settings(BaseSettings):
     # used for /careers pages on a customer's careers host name.
     RECRUITMENT_CANDIDATE_WEB_INDEX: str = "../frontend/build-candidate/index.html"
     RECRUITMENT_PRIVATE_ROOT: str = ""
+    # Encrypted appointment-letter PDFs (blank = backend/generated_files/appointment_letters).
+    APPOINTMENT_LETTER_PRIVATE_ROOT: str = ""
     RECRUITMENT_CLAMD_HOST: str = "127.0.0.1"
     RECRUITMENT_CLAMD_PORT: int = 3310
     RECRUITMENT_SCAN_MODE: str = "fallback"

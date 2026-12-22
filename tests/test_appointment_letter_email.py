@@ -6,6 +6,7 @@ from app.models.user import AdminUser
 from app.services.appointment_letter import delivery
 from app.services.email import outbox
 from app.services.email.settings import ensure_email_settings
+from app.services.payroll_settings import payslip_settings
 from tests.appointment_helpers import complete_employee
 from tests.test_appointment_letter_api import _headers
 from tests.test_appointment_letter_hr_input import BASE, _body, hr, provisioned, staff  # noqa: F401
@@ -82,7 +83,8 @@ def test_publish_queues_the_final_pdf_to_the_personal_email_once(client, db_sess
     assert len(rows) == 1
     message = rows[0]
     assert message.to_address == PERSONAL and message.to_address != employee.work_email
-    assert message.subject == "Your Appointment Letter \u2013 Staunch Technologies"
+    company = payslip_settings(db_session).company_name
+    assert message.subject == f"Your Appointment Letter \u2013 {company}" and "Staunch" not in message.subject.replace(company, "")
     assert "Asha" in message.html and "Self-Service Portal" in message.html
     assert message.related_id == str(version_id) and message.status == "QUEUED"
     assert client.get(f"{BASE}/{version_id}/email-status").json()["status"] == "QUEUED"

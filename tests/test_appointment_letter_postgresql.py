@@ -382,7 +382,7 @@ def test_workflow_http_endpoints_on_postgresql(pg_session, monkeypatch, tmp_path
     from app.core.db import get_db
     from app.core.security import issue_token
     from app.main import app
-    from test_appointment_letter_api import test_appointment_workflow_api
+    from tests.test_appointment_letter_api import test_appointment_workflow_api
 
     admin = AdminUser(username="pg-http-hr", hashed_password="synthetic", is_active=True, role="HR")
     pg_session.add(admin)
@@ -395,7 +395,7 @@ def test_workflow_http_endpoints_on_postgresql(pg_session, monkeypatch, tmp_path
     try:
         with TestClient(app) as client:
             client.headers["Authorization"] = f"Bearer {issue_token(admin)}"
-            test_appointment_workflow_api(client, pg_session, admin, monkeypatch, tmp_path, "manager")
+            test_appointment_workflow_api(client, pg_session, admin, monkeypatch, tmp_path, "manager", False)
     finally:
         app.dependency_overrides.clear()
 
@@ -406,13 +406,16 @@ def test_upload_http_on_postgresql(pg_session, monkeypatch, tmp_path):
     from app.core.db import get_db
     from app.core.security import issue_token
     from app.main import app
-    from test_appointment_letter_api import _pdf
+    from tests.appointment_helpers import complete_employee
+    from tests.test_appointment_letter_api import _pdf
 
     monkeypatch.setattr(storage, "APPOINTMENT_LETTER_STORAGE_DIR", tmp_path)
     hr = AdminUser(username="pg-upload-hr", hashed_password="synthetic", is_active=True, role="HR")
-    employee = Employee(employee_code="PG-UP-EMP", first_name="Employee")
-    manager = Employee(employee_code="PG-UP-MGR", first_name="Manager")
-    pg_session.add_all([hr, employee, manager])
+    pg_session.add(hr)
+    manager = complete_employee(pg_session, "PG-UP-MGR", "Manager")
+    employee = complete_employee(pg_session, "PG-UP-EMP", "Employee", reporting_manager_id=manager.id)
+    pg_session.add(AdminUser(username="pg-upload-mgr", hashed_password="synthetic",
+                             employee_id=manager.id, role="EMPLOYEE", is_active=True))
     pg_session.flush()
 
     def override_db():
@@ -438,10 +441,11 @@ def test_upload_http_on_postgresql(pg_session, monkeypatch, tmp_path):
             token = client.get(f"{base}/{version_id}/preview").json()["preview_token"]
             assert client.post(f"{base}/{version_id}/submit", json={
                 "manager_employee_id": employee.id, "preview_token": token,
-            }).status_code == 409
-            assert client.post(f"{base}/{version_id}/submit", json={
+            }).status_code == 422
+            submitted = client.post(f"{base}/{version_id}/submit", json={
                 "manager_employee_id": manager.id, "preview_token": token,
-            }).status_code == 200
+            })
+            assert submitted.status_code == 200, submitted.text
             assert client.post(f"{base}/{version_id}/upload", files={
                 "file": ("letter.pdf", _pdf(), "application/pdf"),
             }).status_code == 409

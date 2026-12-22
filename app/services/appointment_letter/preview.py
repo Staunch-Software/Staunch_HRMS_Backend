@@ -16,6 +16,7 @@ from app.models.appointment_letter import (
     AppointmentLetterVersion,
 )
 from app.models.employee import Employee
+from app.models.notification import Notification
 from app.models.payroll_settings import PayslipSettings
 from app.models.user import ROLE_HR, AdminUser
 from app.services import audit
@@ -29,6 +30,8 @@ from app.services.appointment_letter.storage import (
     snapshot_checksum,
 )
 from app.services.appointment_letter.template_service import verify_template_snapshot
+from app.services.notifications import user_id_for_employee
+from app.services.reporting import employee_full_name
 
 
 @dataclass(frozen=True)
@@ -160,5 +163,13 @@ def submit_previewed_draft(
         employee_id=version.letter.employee_id,
         summary=f"Submitted Appointment Letter version {version.version_number}",
     )
+    approver_user_id = user_id_for_employee(db, manager_employee_id)
+    if approver_user_id is not None:
+        db.add(Notification(
+            user_id=approver_user_id, type="APPOINTMENT_LETTER_REVIEW",
+            title="An appointment letter needs your approval",
+            message=f"Review the appointment letter for {employee_full_name(version.letter.employee) or 'an employee'} "
+                    "in Team Approvals.",
+        ))
     db.flush()
     return version

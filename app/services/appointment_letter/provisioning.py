@@ -28,9 +28,9 @@ from app.services.appointment_letter.render import (
     _template_context,
 )
 
-TEMPLATE_CODE = "STAUNCH_APPOINTMENT_LETTER"
-TEMPLATE_NAME = "Staunch Technologies Appointment Letter"
-TEMPLATE_FILE = Path(__file__).resolve().parent / "templates" / "staunch_appointment_letter_v1.html"
+TEMPLATE_CODE = "STANDARD_APPOINTMENT_LETTER"
+TEMPLATE_NAME = "Standard Appointment Letter"
+TEMPLATE_FILE = Path(__file__).resolve().parent / "templates" / "standard_appointment_letter_v1.html"
 
 
 class TemplateProvisioningError(RuntimeError):
@@ -47,19 +47,36 @@ def load_template_content() -> str:
     return TEMPLATE_FILE.read_text(encoding="utf-8")
 
 
+SAMPLE_EMPLOYEE = {
+    "name": "Sample Employee", "employee_code": "SAMPLE", "designation": "Designation",
+    "department": "Department", "joining_date": "2025-01-01", "work_location": "Location",
+    "employment_type": "Full-time", "reporting_manager": "Manager",
+}
+SAMPLE_COMPENSATION = {
+    "structure_version": 1, "currency": "INR", "monthly_total": "1.00", "annual_total": "12.00",
+    "gross_monthly": "1.00", "gross_annual": "12.00",
+    "earnings": [{"name": "Basic Salary", "monthly": "1.00", "annual": "12.00"}],
+}
+SAMPLE_TERMS = {
+    "issue_date": "2025-01-01", "probation_period": "N/A", "notice_period": "N/A",
+    "authorized_signatory_name": "Signatory", "authorized_signatory_title": "Title",
+}
+
+
+def standard_template_status(db: Session) -> AppointmentLetterTemplate | None:
+    """The approved template holding the current standard wording, if HR has approved it."""
+    digest = hashlib.sha256(load_template_content().encode("utf-8")).hexdigest()
+    return (db.query(AppointmentLetterTemplate)
+            .filter(AppointmentLetterTemplate.template_code == TEMPLATE_CODE,
+                    AppointmentLetterTemplate.content_sha256 == digest,
+                    AppointmentLetterTemplate.status == TEMPLATE_APPROVED)
+            .first())
+
+
 def _validate_renders(content: str) -> None:
     """Dry-run the template through the same guarded renderer used for letters."""
-    sample = _template_context(
-        {"name": "Sample Employee", "employee_code": "SAMPLE", "designation": "Designation",
-         "department": "Department", "joining_date": "2025-01-01", "work_location": "Location",
-         "employment_type": "Full-time", "reporting_manager": "Manager"},
-        {"structure_version": 1, "currency": "INR", "monthly_total": "1.00", "annual_total": "12.00",
-         "gross_monthly": "1.00", "gross_annual": "12.00",
-         "earnings": [{"name": "Basic Salary", "monthly": "1.00", "annual": "12.00"}]},
-        {"issue_date": "2025-01-01", "probation_period": "N/A", "notice_period": "N/A",
-         "authorized_signatory_name": "Signatory", "authorized_signatory_title": "Title"},
-        PayslipSettings(company_name="Sample Company"),
-    )
+    sample = _template_context(SAMPLE_EMPLOYEE, SAMPLE_COMPENSATION, SAMPLE_TERMS,
+                               PayslipSettings(company_name="Sample Company"))
     try:
         _render_approved_template(content, context=sample)
     except AppointmentLetterRenderError as exc:

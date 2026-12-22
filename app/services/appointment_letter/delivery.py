@@ -18,6 +18,10 @@ from app.models.user import AdminUser
 from app.services import audit
 from app.services.appointment_letter.storage import read_appointment_letter_pdf
 from app.services.email import outbox, template
+from app.services.email.payslips import PASSWORD_HINTS
+from app.services.payroll_settings import payslip_settings
+from app.services.payslip.data import pdf_password
+from app.services.payslip.render import protect
 from app.services.reporting import employee_full_name
 
 logger = logging.getLogger(__name__)
@@ -25,7 +29,6 @@ logger = logging.getLogger(__name__)
 CATEGORY = "APPOINTMENT_LETTER"
 RELATED_TYPE = "appointment_letter_version"
 REF_PREFIX = "appointment_letter"
-SUBJECT = "Your Appointment Letter \u2013 Staunch Technologies"
 NO_ADDRESS_REASON = "No valid personal email address is stored in Employee Master."
 _ADDRESS = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]{2,}$")
 
@@ -47,12 +50,20 @@ def _message(db: Session, version_id: int) -> Optional[EmailMessage]:
             .order_by(EmailMessage.id.desc()).first())
 
 
+def subject(db: Session) -> str:
+    company = (payslip_settings(db).company_name or "").strip()
+    return f"Your Appointment Letter \u2013 {company}" if company else "Your Appointment Letter"
+
+
 def _content(db: Session, employee: Employee) -> tuple[str, str]:
     name = employee_full_name(employee) or "there"
+    settings = payslip_settings(db)
+    hint = PASSWORD_HINTS.get(settings.pdf_password) if pdf_password(settings, employee) else None
     return template.render(
         db, "Your appointment letter",
         [f"Dear {name},",
          "Your appointment letter has been published. The final letter is attached to this email.",
+         *([hint] if hint else []),
          "It is also available in the Employee Self-Service Portal."],
         link="/portal/appointment-letters", link_label="Open My Appointment Letters",
     )
@@ -70,7 +81,7 @@ def queue_published_email(db: Session, version: AppointmentLetterVersion,
     address = personal_email(employee)
     html, text = _content(db, employee)
     message = outbox.queue(
-        db, address or "", SUBJECT, html, text, attachment_ref=f"{REF_PREFIX}:{version.id}",
+        db, address or "", subject(db), html, text, attachment_ref=f"{REF_PREFIX}:{version.id}",
         category=CATEGORY, related_type=RELATED_TYPE, related_id=version.id,
         employee_id=employee.id, created_by=actor.id if actor else None,
     )
@@ -141,4 +152,6 @@ def resolve_attachment(db: Session, ref: str) -> tuple[str, bytes]:
     version = db.get(AppointmentLetterVersion, int(version_id)) if kind == REF_PREFIX else None
     if version is None or version.status != LETTER_PUBLISHED:
         raise ValueError("The published Appointment Letter is no longer available.")
-    return version.pdf_filename or f"appointment-letter-{version.id}.pdf", read_appointment_letter_pdf(db, version)
+    # Emailed copies use the same PDF password rule as payslips (Payslip Settings).
+    pdf = protect(read_appointment_letter_pdf(db, version), pdf_password(payslip_settings(db), version.letter.employee))
+    return version.pdf_filename or f"appointment-letter-{version.id}.pdf", pdf

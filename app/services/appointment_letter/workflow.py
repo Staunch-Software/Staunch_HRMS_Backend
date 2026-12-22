@@ -19,6 +19,7 @@ from app.models.user import ROLE_HR, AdminUser
 from app.services import audit
 from app.services.appointment_letter import delivery
 from app.services.appointment_letter.storage import read_appointment_letter_pdf
+from app.services.approval_settings import maker_checker_enabled
 from app.services.notifications import user_id_for_employee
 
 
@@ -109,6 +110,21 @@ def manager_decision(
     return version
 
 
+def _check_hr_approver(db: Session, version: AppointmentLetterVersion, actor: AdminUser) -> None:
+    """Nobody approves their own letter. With two-person approval on (Settings > Approval Workflow),
+    the HR person who drafted or submitted the letter cannot approve it either."""
+    if actor.employee_id is not None and actor.employee_id == version.letter.employee_id:
+        raise AppointmentLetterWorkflowError("Another HR person must approve your own Appointment Letter.")
+    if not maker_checker_enabled(db):
+        return
+    makers = {version.created_by_user_id}
+    makers.update(db.scalars(select(AppointmentLetterEvent.actor_user_id).where(
+        AppointmentLetterEvent.version_id == version.id, AppointmentLetterEvent.action == "SUBMITTED")))
+    if actor.id in makers:
+        raise AppointmentLetterWorkflowError(
+            "Two-person approval is on: a different HR person must approve a letter you drafted or submitted.")
+
+
 def hr_decision(
     db: Session, version_id: int, actor: AdminUser, approve: bool,
     comment: str | None = None,
@@ -121,6 +137,7 @@ def hr_decision(
     if version.status != LETTER_PENDING_HR:
         raise AppointmentLetterWorkflowError("This version is not pending HR approval.")
     if approve:
+        _check_hr_approver(db, version, actor)
         read_appointment_letter_pdf(db, version)
     version.hr_action_by_user_id = actor.id
     version.hr_action_at = datetime.now(timezone.utc)

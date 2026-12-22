@@ -66,12 +66,11 @@ employment type; drafts cannot be saved or submitted while any is missing. The
 draft stores a frozen snapshot; saving a draft again refreshes it. The reporting
 manager is shown but not required to create a draft.
 
-**Initial template.** No migration is needed. After the business owner has approved
-the wording of `templates/staunch_appointment_letter_v1.html`, an administrator runs:
-
-    python scripts/provision_appointment_letter_template.py --approver HR_USERNAME [--dry-run]
-
-The named active HR login is recorded as approver with an audit entry. Re-running
+**Standard template.** No migration or server step. Each customer's HR opens
+Appointment Letters, previews `templates/standard_appointment_letter_v1.html` with
+sample values and their own company details (Payslip Settings), and approves it
+(`GET /appointment-letters/templates/standard`, `POST .../templates/standard/approve`).
+The approving HR login is recorded as approver with an audit entry. Re-running
 with unchanged content changes nothing; changed content becomes the next version
 (older versions are not retired automatically). Only APPROVED templates are offered.
 
@@ -111,7 +110,7 @@ legal wording and the CTC policy need business sign-off before the template is p
 ## Fixed company clauses
 
 The 16 standard clauses (Appointment and Designation through Acceptance of Appointment) are part of
-`templates/staunch_appointment_letter_v1.html`, so they are version-controlled, hashed and snapshotted with
+`templates/standard_appointment_letter_v1.html`, so they are version-controlled, hashed and snapshotted with
 every letter. `normalize_terms` keeps only a whitelist of HR fields (`ALLOWED_TERMS`), so clause content cannot
 be supplied or overridden per employee. HR may add optional, employee-specific `other_conditions`
 (max 10,000 characters; legacy `terms_and_conditions` / `terms` still render), shown separately after the clauses

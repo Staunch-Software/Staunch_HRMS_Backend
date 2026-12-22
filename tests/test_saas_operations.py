@@ -26,7 +26,9 @@ from tests.saas_helpers import API, bearer, customers, login, site  # noqa: F401
 
 
 def _previous_revision() -> str:
-    return _script().get_revision(code_head()).down_revision
+    down = _script().get_revision(code_head()).down_revision
+    # A merge revision has several parents; any one of them is behind the head.
+    return down[0] if isinstance(down, tuple) else down
 
 
 def _stamp(database_url: str, revision: str) -> None:

@@ -13,6 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core import tenancy
+from app.core.config import settings
 from app.core.crypto import EncryptionKeyError, decrypt_bytes, encrypt_bytes
 from app.models.appointment_letter import (
     LETTER_DRAFT,
@@ -33,6 +35,17 @@ _FILENAME_PATTERN = re.compile(r"[^A-Za-z0-9._-]+")
 
 class AppointmentLetterStorageError(RuntimeError):
     """Raised when an appointment-letter PDF cannot be safely stored or read."""
+
+
+def storage_root() -> Path:
+    """Version ids restart at 1 in every customer database, so in multi mode
+    each customer has its own folder; one customer's files are never read,
+    overwritten or reconciled from another customer's context."""
+    configured = settings.APPOINTMENT_LETTER_PRIVATE_ROOT.strip()
+    base = Path(configured) if configured else APPOINTMENT_LETTER_STORAGE_DIR
+    if tenancy.is_multi_tenant():
+        base = base / "customers" / tenancy.require_tenant().slug
+    return base
 
 
 def snapshot_checksum(version: AppointmentLetterVersion) -> str:
@@ -97,7 +110,7 @@ def _storage_path(version_id: int, storage_key: str) -> Path:
     if match is None or int(match.group("version_id")) != version_id:
         raise AppointmentLetterStorageError("The appointment-letter storage key is invalid.")
 
-    root = APPOINTMENT_LETTER_STORAGE_DIR.resolve()
+    root = storage_root().resolve()
     version_dir = (root / str(version_id)).resolve()
     if version_dir.parent != root or version_dir.name != str(version_id):
         raise AppointmentLetterStorageError("The storage path is outside its version directory.")
@@ -191,13 +204,12 @@ def _write_encrypted_file(path: Path, pdf_bytes: bytes) -> None:
 
 def _prepare_storage_directory(version_id: int) -> None:
     try:
-        APPOINTMENT_LETTER_STORAGE_DIR.mkdir(
-            parents=True, exist_ok=True, mode=0o700
-        )
-        version_directory = APPOINTMENT_LETTER_STORAGE_DIR / str(version_id)
+        root = storage_root()
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        version_directory = root / str(version_id)
         version_directory.mkdir(mode=0o700, exist_ok=True)
         if os.name != "nt":
-            os.chmod(APPOINTMENT_LETTER_STORAGE_DIR, 0o700)
+            os.chmod(root, 0o700)
             os.chmod(version_directory, 0o700)
     except OSError as exc:
         raise AppointmentLetterStorageError(
@@ -423,7 +435,7 @@ def reconcile_appointment_letter_orphans(db: Session) -> int:
         raise AppointmentLetterStorageError(
             "Orphan reconciliation requires a clean dedicated session."
         )
-    root = APPOINTMENT_LETTER_STORAGE_DIR.resolve()
+    root = storage_root().resolve()
     if not root.exists():
         return 0
     cutoff = time.time() - 24 * 60 * 60
