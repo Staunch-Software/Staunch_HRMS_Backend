@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core import tenancy
 from app.core.config import settings
 from app.core.db import get_db
+from app.models.access_request import METHOD_EMAIL_OTP, STATUS_APPROVED, AccessRequest
 from app.models.user import ROLE_EMPLOYEE, ROLE_HR, AdminUser
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -62,9 +63,14 @@ def decode_access_token(token: str) -> str:
     return decode_token_claims(token)["sub"]
 
 
-def issue_token(user: AdminUser) -> str:
+# Sign-ins that never use the HRMS password, so its first-login change does not apply.
+PASSWORDLESS_METHODS = ("microsoft", "microsoft_guest", "email_otp")
+
+
+def issue_token(user: AdminUser, auth_method: str = "password") -> str:
     return create_access_token(subject=user.username,
-                               extra_claims={"role": user.role, "tv": user.token_version or 0})
+                               extra_claims={"role": user.role, "tv": user.token_version or 0,
+                                             "auth_method": auth_method})
 
 
 def revoke_sessions(user: AdminUser) -> None:
@@ -213,6 +219,16 @@ def user_from_token(db: Session, token: str, method: Optional[str] = None) -> Ad
         raise _credentials_exception()
     if int(claims.get("tv") or 0) != (user.token_version or 0):
         raise _credentials_exception()
+    user._auth_method = claims.get("auth_method", "password")
+    if user._auth_method == "email_otp":
+        # An emailed code never opens an HR login, and revoking the approval ends existing sessions.
+        approved = db.query(AccessRequest.id).filter(
+            AccessRequest.employee_id == user.employee_id,
+            AccessRequest.auth_method == METHOD_EMAIL_OTP,
+            AccessRequest.status == STATUS_APPROVED,
+        ).first()
+        if user.role != ROLE_EMPLOYEE or approved is None:
+            raise _credentials_exception()
     return user
 
 
@@ -228,6 +244,8 @@ def client_ip(request) -> Optional[str]:
 
 
 def _require_password_current(user: AdminUser) -> None:
+    if getattr(user, "_auth_method", "password") in PASSWORDLESS_METHODS:
+        return
     if user.must_change_password:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Password change required")
 

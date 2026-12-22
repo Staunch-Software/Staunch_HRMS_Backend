@@ -181,6 +181,14 @@ class Settings(BaseSettings):
     EMAIL_OAUTH_TENANT_ID: str = ""
     EMAIL_OAUTH_CLIENT_ID: str = ""
     EMAIL_OAUTH_CLIENT_SECRET: str = ""
+    # Email sign-in codes (switched on per customer on Settings > Sign-in).
+    # The codes are stored as an HMAC with this secret; blank uses JWT_SECRET_KEY.
+    EMAIL_OTP_SECRET: str = ""
+    EMAIL_OTP_EXPIRE_MINUTES: int = 5
+    EMAIL_OTP_RESEND_SECONDS: int = 60
+    EMAIL_OTP_MAX_ATTEMPTS: int = 5
+    EMAIL_OTP_EMAIL_LIMIT_PER_HOUR: int = 5
+    EMAIL_OTP_IP_LIMIT_PER_HOUR: int = 20
 
     @property
     def console_hosts(self) -> list[str]:
