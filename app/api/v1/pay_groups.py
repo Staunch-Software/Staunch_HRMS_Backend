@@ -10,6 +10,7 @@ from app.models.pay_group import EmployeePayProfile, PayGroup, PayGroupDefinitio
 from app.models.user import AdminUser
 from app.schemas.pay_group import (
     DefinitionValidateRequest,
+    EmployeeHistoricalPayProfileCreate,
     EmployeePayProfileRead,
     EmployeePayProfileUpsert,
     PayGroupCreate,
@@ -26,7 +27,7 @@ from app.services.payroll_engine.formula.history import converted_definition, sa
 from app.services.payroll_engine.formula.reference import formula_reference
 from app.services.payroll_engine.formula.tester import TestInputError, month_bounds, run_test
 from app.services.payroll_engine.pay_group_runner import resolve_pay_profile
-from app.services.pay_profiles import PayProfileError, save_profile
+from app.services.pay_profiles import PayProfileError, save_historical_profile, save_profile
 from app.services.payroll_settings import rounding_defaults
 from app.services.payroll_engine.pay_groups import (
     FORMULA,
@@ -327,3 +328,22 @@ def set_pay_profile(employee_id: int, payload: EmployeePayProfileUpsert, db: Ses
     db.commit()
     db.refresh(new_profile)
     return _profile_read(new_profile)
+
+
+@router.post("/employees/{employee_id}/pay-profiles/historical", response_model=EmployeePayProfileRead,
+             status_code=status.HTTP_201_CREATED)
+def create_historical_pay_profile(employee_id: int, payload: EmployeeHistoricalPayProfileCreate,
+                                  db: Session = Depends(get_db), user: AdminUser = Depends(get_current_user)):
+    employee = _require_employee(db, employee_id)
+    group = db.get(PayGroup, payload.pay_group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Pay group not found")
+    values = payload.model_dump(exclude={"pay_group_id", "effective_from", "effective_to", "note"})
+    try:
+        profile = save_historical_profile(db, employee, group, payload.effective_from, payload.effective_to,
+                                          values, user, payload.note)
+    except PayProfileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    db.refresh(profile)
+    return _profile_read(profile)

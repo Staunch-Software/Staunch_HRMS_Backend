@@ -5,6 +5,12 @@ by the time env.py runs.
 """
 from app.models.base import Base  # noqa: F401
 from app.recruitment import models as recruitment_models, records as recruitment_records  # noqa: F401
+from app.models.appointment_letter import (  # noqa: F401
+    AppointmentLetter,
+    AppointmentLetterEvent,
+    AppointmentLetterTemplate,
+    AppointmentLetterVersion,
+)
 from app.models.user import AdminUser  # noqa: F401
 from app.models.org import Department, Designation, WorkLocation  # noqa: F401
 from app.models.employee import Employee, EmployeeBankAccount  # noqa: F401
@@ -52,9 +58,21 @@ from app.models.audit import AuditLog  # noqa: F401
 from app.models.salary_advance import AdvanceRecovery, SalaryAdvance  # noqa: F401
 from app.models.final_settlement import FinalSettlement, FinalSettlementSettings  # noqa: F401
 from app.models.email import EmailMessage, EmailSettings  # noqa: F401
+from app.models.resignation import (  # noqa: F401
+    ResignationDocument,
+    ResignationDocumentApproval,
+    ResignationEvent,
+    ResignationExitItem,
+    ResignationRequest,
+)
+from app.models.bank_change import BankChangeRequest  # noqa: F401
 
 __all__ = [
     "Base",
+    "AppointmentLetter",
+    "AppointmentLetterVersion",
+    "AppointmentLetterTemplate",
+    "AppointmentLetterEvent",
     "AdminUser",
     "Department",
     "Designation",
@@ -113,4 +131,10 @@ __all__ = [
     "BankIntegration",
     "AttendanceIntegration",
     "OutlookIntegration",
+    "ResignationRequest",
+    "ResignationEvent",
+    "ResignationExitItem",
+    "ResignationDocument",
+    "ResignationDocumentApproval",
+    "BankChangeRequest",
 ]

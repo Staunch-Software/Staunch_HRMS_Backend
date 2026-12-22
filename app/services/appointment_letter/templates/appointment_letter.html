@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page { size: a4 portrait; margin: 1.8cm 1.8cm 1.8cm 1.8cm; }
+    body { font-family: Helvetica; font-size: 10pt; color: #243247; line-height: 1.4; }
+    table { border-collapse: collapse; width: 100%; }
+    .letterhead td { vertical-align: middle; padding: 5px 8px; }
+    .logo { width: 105px; height: auto; }
+    .company-name { font-size: 17pt; font-weight: bold; color: #17365d; }
+    .company-details { color: #566579; font-size: 8.5pt; white-space: pre-line; }
+    .rule { border-top: 2px solid #b58b45; margin: 12px 0 18px; }
+    .issue-date { text-align: right; margin-bottom: 18px; }
+    h1 { color: #17365d; font-size: 16pt; text-align: center; margin: 10px 0 18px; }
+    h2 { color: #17365d; font-size: 11pt; margin: 18px 0 7px; }
+    p { margin: 7px 0; }
+    .details { border: 0.6px solid #aeb8c5; margin: 12px 0; }
+    .details td { padding: 6px 8px; border-bottom: 0.5px solid #dce1e8; }
+    .details .label { width: 22%; color: #566579; }
+    .details .value { width: 28%; font-weight: bold; }
+    .salary { border: 0.6px solid #aeb8c5; margin: 8px 0 12px; }
+    .salary th { background-color: #edf1f6; color: #17365d; text-align: left; }
+    .salary th, .salary td { padding: 6px 8px; border-bottom: 0.5px solid #dce1e8; }
+    .salary .amount { text-align: right; }
+    .total td { font-weight: bold; background-color: #f7f8fa; }
+    .terms { padding-left: 22px; }
+    .terms li { margin-bottom: 7px; white-space: pre-line; }
+    .signatures { margin-top: 36px; }
+    .signatures td { width: 50%; vertical-align: top; padding: 6px 12px 0 0; }
+    .signature-space { height: 45px; }
+    .signature-line { border-top: 0.7px solid #566579; padding-top: 5px; }
+    .muted { color: #566579; font-size: 8.5pt; }
+  </style>
+</head>
+<body>
+  <table class="letterhead">
+    <tr>
+      <td style="width: 23%;"><img class="logo" src="{{ company.logo }}" alt="Company logo"></td>
+      <td style="width: 77%;">
+        <div class="company-name">{{ company.name }}</div>
+        {% if company.address %}<div class="company-details">{{ company.address }}</div>{% endif %}
+        {% if company.cin or company.gstin %}
+        <div class="company-details">
+          {% if company.cin %}CIN: {{ company.cin }}{% endif %}
+          {% if company.cin and company.gstin %} | {% endif %}
+          {% if company.gstin %}GSTIN: {{ company.gstin }}{% endif %}
+        </div>
+        {% endif %}
+      </td>
+    </tr>
+  </table>
+  <div class="rule"></div>
+  <div class="issue-date"><strong>Date:</strong> {{ issue_date }}</div>
+  <h1>APPOINTMENT LETTER</h1>
+
+  <p>Dear {{ employee.name }},</p>
+  <p>This letter records the appointment details and employment terms shown below.</p>
+
+  <table class="details">
+    <tr>
+      <td class="label">Employee name</td><td class="value">{{ employee.name }}</td>
+      <td class="label">Employee code</td><td class="value">{{ employee.code }}</td>
+    </tr>
+    <tr>
+      <td class="label">Designation</td><td class="value">{{ employee.designation }}</td>
+      <td class="label">Department</td><td class="value">{{ employee.department }}</td>
+    </tr>
+    <tr>
+      <td class="label">Joining date</td><td class="value">{{ employee.joining_date }}</td>
+      <td class="label">Work location</td><td class="value">{{ employee.work_location }}</td>
+    </tr>
+    <tr>
+      <td class="label">Employment type</td><td class="value">{{ employee.employment_type }}</td>
+      <td class="label">Reporting manager</td><td class="value">{{ employee.reporting_manager }}</td>
+    </tr>
+    <tr>
+      <td class="label">Probation period</td><td class="value" colspan="3">{{ probation_period }}</td>
+    </tr>
+  </table>
+
+  {% if compensation.available %}
+  <h2>Compensation</h2>
+  {% if compensation.monthly_total or compensation.monthly_components %}
+  <table class="salary">
+    <tr><th colspan="2">Monthly compensation{% if compensation.currency %} ({{ compensation.currency }}){% endif %}</th></tr>
+    {% for component in compensation.monthly_components %}
+    <tr><td>{{ component.name }}</td><td class="amount">{{ component.amount }}</td></tr>
+    {% endfor %}
+    {% if compensation.monthly_total %}
+    <tr class="total"><td>Total monthly compensation</td><td class="amount">{{ compensation.monthly_total }}</td></tr>
+    {% endif %}
+  </table>
+  {% endif %}
+  {% if compensation.annual_total or compensation.annual_components %}
+  <table class="salary">
+    <tr><th colspan="2">Annual compensation{% if compensation.currency %} ({{ compensation.currency }}){% endif %}</th></tr>
+    {% for component in compensation.annual_components %}
+    <tr><td>{{ component.name }}</td><td class="amount">{{ component.amount }}</td></tr>
+    {% endfor %}
+    {% if compensation.annual_total %}
+    <tr class="total"><td>Total annual compensation</td><td class="amount">{{ compensation.annual_total }}</td></tr>
+    {% endif %}
+  </table>
+  {% endif %}
+  {% endif %}
+
+  {% if terms %}
+  <h2>Terms and conditions</h2>
+  <ol class="terms">
+    {% for term in terms %}<li>{{ term }}</li>{% endfor %}
+  </ol>
+  {% endif %}
+
+  <p>Please sign below to acknowledge acceptance of this appointment and its stated terms.</p>
+  <table class="signatures">
+    <tr>
+      <td>
+        <div class="signature-space"></div>
+        <div class="signature-line">Employee acceptance</div>
+        <p class="muted">Name: {{ employee.name }}<br>Date: ____________________</p>
+      </td>
+      <td>
+        <div class="signature-space"></div>
+        <div class="signature-line">For {{ company.name }}</div>
+        <p>{{ signatory_name }}<br>{{ signatory_title }}</p>
+        <p class="muted">Authorized signatory</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

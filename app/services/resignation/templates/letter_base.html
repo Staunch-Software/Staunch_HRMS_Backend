@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: a4 portrait; margin: 1.6cm 2cm 1.8cm 2cm; }
+  body { font-family: Helvetica; font-size: 10.5pt; color: #1f2937; line-height: 1.5; }
+  table.header { width: 100%; }
+  .header td { vertical-align: middle; padding: 4px 6px; }
+  .cname { font-size: 17pt; font-weight: bold; color: #111827; text-align: center; }
+  .addr { font-size: 8.5pt; color: #4b5563; text-align: center; }
+  .rule { margin-top: 6px; border-top: 2px solid #c8102e; }
+  .meta { width: 100%; margin-top: 18px; }
+  .meta td { padding: 2px 0; font-size: 10pt; }
+  .title { margin-top: 22px; text-align: center; font-size: 13pt; font-weight: bold; text-decoration: underline; }
+  .body p { margin: 0 0 10px 0; text-align: justify; }
+  table.facts { width: 100%; margin: 8px 0 12px 0; border: 0.5px solid #9ca3af; }
+  table.facts td { padding: 4px 8px; border-bottom: 0.5px solid #e5e7eb; }
+  table.facts td.lbl { width: 38%; color: #6b7280; }
+  table.facts td.val { font-weight: bold; }
+  .sign { margin-top: 48px; }
+  .sign .name { font-weight: bold; }
+  .ref { font-size: 8pt; color: #6b7280; margin-top: 30px; }
+</style>
+</head>
+<body>
+<table class="header">
+  <tr>
+    <td style="width: 18%;"><img src="{{ company.logo }}" style="height: 54px;"></td>
+    <td style="width: 64%;">
+      <div class="cname">{{ company.name | upper }}</div>
+      {% for line in company.address %}<div class="addr">{{ line }}</div>{% endfor %}
+      {% if company.cin %}<div class="addr">CIN: {{ company.cin }}</div>{% endif %}
+    </td>
+    <td style="width: 18%;"></td>
+  </tr>
+</table>
+<div class="rule"></div>
+
+<table class="meta">
+  <tr><td>Ref: {{ d.reference_no }}</td><td style="text-align: right;">Date: {{ d.letter_date }}</td></tr>
+</table>
+
+<div class="title">{% block title %}{% endblock %}</div>
+
+<div class="body" style="margin-top: 18px;">
+  <p>To Whom It May Concern,</p>
+  {% block body %}{% endblock %}
+  {% if d.additional_text %}<p>{{ d.additional_text }}</p>{% endif %}
+  <p>We wish {{ d.employee_name }} success in all future endeavours.</p>
+</div>
+
+<div class="sign">
+  <div>For {{ company.name }}</div>
+  <div style="height: 46px;"></div>
+  {% if d.signatory_name %}<div class="name">{{ d.signatory_name }}</div>{% endif %}
+  <div>{{ d.signatory_designation or "Authorized Signatory" }}</div>
+</div>
+<div class="ref">This is a system-generated letter issued through {{ company.name }} HRMS.</div>
+</body>
+</html>

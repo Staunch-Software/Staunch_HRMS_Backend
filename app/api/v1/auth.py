@@ -32,7 +32,7 @@ from app.schemas.auth import (
 )
 from app.services import audit
 from app.services.employee_code import normalize_employee_code
-from app.services.reporting import employee_full_name, has_team
+from app.services.reporting import employee_full_name, has_direct_reports, has_team
 
 router = APIRouter(tags=["auth"])
 
@@ -114,6 +114,7 @@ def read_current_user(current_user: AdminUser = Depends(get_current_user), db: S
         employee_name=employee_full_name(employee),
         employee_code=employee.employee_code if employee else None,
         has_reports=bool(employee) and has_team(db, employee.id),
+        has_direct_reports=bool(employee) and has_direct_reports(db, employee.id),
         must_change_password=current_user.must_change_password,
         last_login_at=current_user.last_login_at,
         support=getattr(current_user, "support_session", None),
