@@ -7,6 +7,7 @@ from app.api.v1 import (
     attendance,
     attendance_import,
     attendance_monthly,
+    shifts,
     attendance_settings,
     audit_logs,
     auth,
@@ -90,6 +91,7 @@ HR_ROUTERS = (
     attendance_import,
     attendance_settings,
     attendance_monthly,
+    shifts,
     leave_admin,
     wfh_admin,
     regularization_admin,
@@ -115,7 +117,7 @@ MODULE_OF = {
                 payslip_emails, salary_advances, final_settlements, appointment_letters, bank_change_admin,
                 me_bank_change),
     "leave": (leave_admin, wfh_admin, me_leave, me_wfh, team_calendar),
-    "attendance": (attendance, attendance_import, attendance_settings, attendance_monthly,
+    "attendance": (attendance, attendance_import, attendance_settings, attendance_monthly, shifts,
                    mobile_attendance_admin, regularization_admin, me_regularization, me_mobile),
     "icici": (icici_bulk, icici_callback),
 }
@@ -138,6 +140,7 @@ api_router.include_router(me_leave.router, dependencies=_deps(me_leave))
 api_router.include_router(me_wfh.router, dependencies=_deps(me_wfh))
 api_router.include_router(me_regularization.router, dependencies=_deps(me_regularization))
 api_router.include_router(me_mobile.router, dependencies=_deps(me_mobile))
+api_router.include_router(shifts.me_router, dependencies=_deps(shifts))
 api_router.include_router(me_resignation.router, dependencies=_deps(me_resignation))
 api_router.include_router(me_bank_change.router, dependencies=_deps(me_bank_change))
 api_router.include_router(appointment_letters.me_router, dependencies=_deps(appointment_letters))

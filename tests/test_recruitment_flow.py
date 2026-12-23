@@ -71,6 +71,11 @@ def test_publication(company, client, db_session, monkeypatch):
     assert db_session.query(Candidate).count() == 1
     assert len(data(client.get(base + "/applications"))) == 1
     assert client.get(base + "/applications", headers=mh).status_code == 403
+    overview = data(client.get(base + "/dashboard"))
+    assert len(overview["pipeline"]) == 1
+    assert overview["pipeline"][0]["stages"] == {"APPLIED": 1}
+    assert overview["upcoming"] == []
+    assert client.get(base + "/dashboard", headers=mh).status_code == 403
     candidates = data(client.get(base + "/manager-applications", headers=mh))
     assert len(candidates) == 1 and set(candidates[0]) == {"candidate","vacancy","stage","feedback","id"}
     for action in ("PAUSE", "REOPEN", "CLOSE"):

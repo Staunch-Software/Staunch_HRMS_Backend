@@ -11,6 +11,7 @@ from app.models.appointment_letter import (  # noqa: F401
     AppointmentLetterTemplate,
     AppointmentLetterVersion,
 )
+from app.models.shift import ShiftAssignment, ShiftDefinition
 from app.models.user import AdminUser  # noqa: F401
 from app.models.org import Department, Designation, WorkLocation  # noqa: F401
 from app.models.employee import Employee, EmployeeBankAccount  # noqa: F401
@@ -108,6 +109,8 @@ __all__ = [
     "AttendanceSyncRun",
     "AttendanceOverride",
     "AttendanceDevice",
+    "ShiftDefinition",
+    "ShiftAssignment",
     "AttendancePolicy",
     "Holiday",
     "SaturdayOff",
