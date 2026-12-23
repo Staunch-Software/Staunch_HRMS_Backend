@@ -58,7 +58,7 @@ from app.models.approval_settings import ApprovalSettings  # noqa: F401
 from app.models.audit import AuditLog  # noqa: F401
 from app.models.salary_advance import AdvanceRecovery, SalaryAdvance  # noqa: F401
 from app.models.final_settlement import FinalSettlement, FinalSettlementSettings  # noqa: F401
-from app.models.email import EmailMessage, EmailSettings  # noqa: F401
+from app.models.email import EmailMessage, EmailSender, EmailSettings  # noqa: F401
 from app.models.resignation import (  # noqa: F401
     ResignationDocument,
     ResignationDocumentApproval,
@@ -134,6 +134,7 @@ __all__ = [
     "AdvanceRecovery",
     "FinalSettlement",
     "FinalSettlementSettings",
+    "EmailSender",
     "EmailSettings",
     "EmailMessage",
     "BankIntegration",

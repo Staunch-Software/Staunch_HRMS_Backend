@@ -88,6 +88,7 @@ class EmailMessageRead(BaseModel):
     attempts: int
     last_error: Optional[str] = None
     category: Optional[str] = None
+    sender_address: Optional[str] = None
     related_type: Optional[str] = None
     related_id: Optional[str] = None
     employee_id: Optional[int] = None
@@ -132,3 +133,81 @@ class PayslipEmailResult(BaseModel):
     queued: int
     skipped: int
     without_email: list[PayslipEmailPerson]
+
+
+class SenderFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: EmailStr
+    display_name: str = Field(min_length=1, max_length=150)
+    use_for_direct: bool = False
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SenderRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    address: str
+    display_name: str
+    use_for_direct: bool
+    queued: int = 0
+
+
+class MainSender(BaseModel):
+    address: str
+    name: Optional[str] = None
+
+
+class SenderList(BaseModel):
+    main: Optional[MainSender] = None
+    senders: list[SenderRead]
+    auth_mode: str
+    max_senders: int
+
+
+class SenderOption(BaseModel):
+    # None for the main mailbox.
+    id: Optional[int] = None
+    address: str
+    name: Optional[str] = None
+
+
+class ComposeOptions(BaseModel):
+    email_enabled: bool
+    senders: list[SenderOption]
+    direct_sender: Optional[SenderOption] = None
+
+
+class SendEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["ANNOUNCEMENT", "DIRECT"]
+    audience: Literal["ALL", "DEPARTMENT", "LOCATION", "EMPLOYEES"] = "EMPLOYEES"
+    department_id: Optional[int] = None
+    work_location_id: Optional[int] = None
+    employee_ids: list[int] = Field(default_factory=list, max_length=5000)
+    # Announcements only; None is the main mailbox.
+    sender_id: Optional[int] = None
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=10000)
+    # Count the recipients without queuing anything.
+    dry_run: bool = False
+
+    @field_validator("subject", "body", mode="before")
+    @classmethod
+    def _strip_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SendEmailResult(BaseModel):
+    dry_run: bool
+    recipients: int
+    queued: int
+    without_email: list[PayslipEmailPerson]
+    without_email_count: int
+    sender: SenderOption

@@ -25,8 +25,9 @@ def company_name(db: Session) -> str:
 
 def render(db: Session, heading: str, paragraphs: Sequence[str] = (), items: Iterable[str] = (),
            link: Optional[str] = None, link_label: str = "Open Staunch HRMS",
-           note: Optional[str] = None) -> tuple[str, str]:
-    """(html, text). `items` become a bullet list under the paragraphs."""
+           note: Optional[str] = None, automated: bool = True) -> tuple[str, str]:
+    """(html, text). `items` become a bullet list under the paragraphs.
+    `automated` False is for messages HR wrote themselves."""
     company = company_name(db)
     url = app_url(link)
     items = list(items)
@@ -43,6 +44,8 @@ def render(db: Session, heading: str, paragraphs: Sequence[str] = (), items: Ite
                  f'padding:10px 18px;border-radius:8px;">{escape(link_label)}</a></p>')
     if note:
         body += f'<p style="margin:16px 0 0;font-size:12px;line-height:1.5;color:#6b7280;">{escape(note)}</p>'
+    footer = (f"Sent by Staunch HRMS for {company}. This is an automated message." if automated
+              else f"Sent by {company} HR through Staunch HRMS.")
     html = (
         '<!doctype html><html><body style="margin:0;padding:0;background:#f3f5f9;">'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f5f9;'
@@ -54,7 +57,7 @@ def render(db: Session, heading: str, paragraphs: Sequence[str] = (), items: Ite
         f'<tr><td style="padding:24px;"><h1 style="margin:0 0 16px;font-size:18px;color:#111827;">{escape(heading)}</h1>'
         f'{body}</td></tr>'
         '<tr><td style="padding:12px 24px;background:#f9fafb;border-top:1px solid #e5e7eb;font-size:11px;'
-        f'color:#6b7280;">Sent by Staunch HRMS for {escape(company)}. This is an automated message.</td></tr>'
+        f'color:#6b7280;">{escape(footer)}</td></tr>'
         '</table></td></tr></table></body></html>'
     )
     lines = [company, "", heading, ""] + list(paragraphs)

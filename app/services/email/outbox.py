@@ -23,7 +23,7 @@ from app.models.email import (
     STATUS_SENT,
     EmailMessage,
 )
-from app.services.email import template
+from app.services.email import senders, template
 from app.services.email.settings import can_send, email_settings, is_configured, user_email
 
 logger = logging.getLogger(__name__)
@@ -79,8 +79,12 @@ def _get_oauth_access_token(oauth) -> str:
 def queue(db: Session, to: str, subject: str, html: str, text: Optional[str] = None, *, cc: Optional[str] = None,
           attachment_filename: Optional[str] = None, attachment_data: Optional[bytes] = None,
           attachment_ref: Optional[str] = None, category: Optional[str] = None, related_type: Optional[str] = None,
-          related_id=None, employee_id: Optional[int] = None, created_by: Optional[int] = None) -> EmailMessage:
+          related_id=None, employee_id: Optional[int] = None, created_by: Optional[int] = None,
+          sender_address: Optional[str] = None) -> EmailMessage:
+    """`sender_address` is one of the customer's extra sender mailboxes;
+    leave it blank for the main mailbox."""
     message = EmailMessage(
+        sender_address=senders.normalize(sender_address) or None,
         to_address=to.strip(), cc=cc, subject=subject[:300], html=html, text=text,
         attachment_filename=attachment_filename, attachment_data=attachment_data, attachment_ref=attachment_ref,
         status=STATUS_QUEUED, attempts=0, category=category, related_type=related_type,
@@ -145,16 +149,23 @@ def _sender(settings) -> str:
     return formataddr((settings.from_name or "", address)) if settings.from_name else address
 
 
-def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, bytes]] = None) -> MimeMessage:
+def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, bytes]] = None,
+               sender: Optional[senders.Sender] = None) -> MimeMessage:
+    """`sender` is an extra sender mailbox; replies to it go back to it, so
+    the main Reply-To is not added."""
     mime = MimeMessage()
     mime["Subject"] = message.subject
-    mime["From"] = _sender(settings)
+    if sender is not None:
+        mime["From"] = formataddr((sender.name or "", sender.address)) if sender.name else sender.address
+    else:
+        mime["From"] = _sender(settings)
     mime["To"] = message.to_address
     if message.cc:
         mime["Cc"] = message.cc
-    if settings.reply_to:
+    if settings.reply_to and sender is None:
         mime["Reply-To"] = settings.reply_to
-    mime["Message-ID"] = make_msgid(domain=(settings.from_address or settings.username or "staunch").split("@")[-1])
+    domain_of = sender.address if sender is not None else (settings.from_address or settings.username or "")
+    mime["Message-ID"] = make_msgid(domain=domain_of.split("@")[-1] or "hrms")
     mime.set_content(message.text or "This message needs an HTML-capable mail client.")
     mime.add_alternative(message.html, subtype="html")
     if attachment is not None:
@@ -165,7 +176,10 @@ def build_mime(settings, message: EmailMessage, attachment: Optional[tuple[str, 
 
 
 
-def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
+def smtp_send(settings, mime: MimeMessage, integrations=None, mailbox: Optional[str] = None) -> None:
+    """`mailbox` is an extra sender mailbox. With Microsoft OAuth2 the app
+    signs in as that mailbox (the app needs access to it); with a password the
+    saved SMTP user signs in and must have Send As rights on it."""
     integrations = integrations or integration_settings()
     timeout = app_settings.EMAIL_SMTP_TIMEOUT_SECONDS
     host, port = settings.host, int(settings.port)
@@ -174,8 +188,9 @@ def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
     if auth_mode not in ("OAUTH2", "PASSWORD"):
         raise SendError("Unsupported SMTP authentication mode.")
 
-    if auth_mode == "OAUTH2" and not settings.username:
-        raise SendError("Set the SMTP username to erpsupport@staunchtec.com in Email Settings.")
+    oauth_user = mailbox or settings.username
+    if auth_mode == "OAUTH2" and not oauth_user:
+        raise SendError("Set the SMTP username (the mailbox HRMS signs in as) in Settings > Email.")
 
     if settings.security == SECURITY_SSL:
         smtp = smtplib.SMTP_SSL(
@@ -195,7 +210,7 @@ def smtp_send(settings, mime: MimeMessage, integrations=None) -> None:
         if auth_mode == "OAUTH2":
             access_token = _get_oauth_access_token(integrations)
             auth_string = (
-                f"user={settings.username}\x01"
+                f"user={oauth_user}\x01"
                 f"auth=Bearer {access_token}\x01\x01"
             )
             smtp.auth(
@@ -238,7 +253,15 @@ def deliver(db: Session, settings, message: EmailMessage) -> None:
             raise SendError("Recruitment notification expired or revoked.")
         smtp_send(settings, build_mime(settings, *payload), integration_settings(db))
         return
-    smtp_send(settings, build_mime(settings, message, _attachment(db, message)), integration_settings(db))
+    try:
+        sender = senders.resolve(db, settings, message.sender_address)
+    except senders.SenderError as exc:
+        raise SendError(str(exc)) from None
+    mime = build_mime(settings, message, _attachment(db, message), sender)
+    if sender is None:
+        smtp_send(settings, mime, integration_settings(db))
+    else:
+        smtp_send(settings, mime, integration_settings(db), mailbox=sender.address)
 
 
 def send_pending(db: Session, limit: int = BATCH_SIZE, now: Optional[datetime] = None) -> dict:
@@ -282,18 +305,23 @@ def retry(message: EmailMessage) -> None:
     message.last_error = None
 
 
-def send_test(db: Session, to: str, actor_id: Optional[int] = None) -> EmailMessage:
+def send_test(db: Session, to: str, actor_id: Optional[int] = None,
+              sender: Optional[senders.Sender] = None) -> EmailMessage:
     """Sends a test email right away with the saved settings (even while
-    email is switched off) and records it in the outbox. Commits."""
+    email is switched off) and records it in the outbox. `sender` tests one
+    of the extra sender mailboxes. Commits."""
     settings = email_settings(db)
     if not is_configured(settings):
         raise SendError("Fill in the SMTP server and the from address (or username) first.")
-    html, text = template.render(
-        db, "Test email from Staunch HRMS",
-        ["Your email settings work. Staunch HRMS can send notifications, reminders and payslips from this "
-         "mailbox."],
-    )
-    message = queue(db, to, "Staunch HRMS test email", html, text, category="TEST", created_by=actor_id)
+    if sender is None:
+        lines = ["Your email settings work. Staunch HRMS can send notifications, reminders and payslips from this "
+                 "mailbox."]
+    else:
+        lines = [f"HRMS can send email from {sender.address}. HR can choose this mailbox for announcements"
+                 " and messages."]
+    html, text = template.render(db, "Test email from Staunch HRMS", lines)
+    message = queue(db, to, "Staunch HRMS test email", html, text, category="TEST", created_by=actor_id,
+                    sender_address=sender.address if sender else None)
     message.attempts = 1
     try:
         deliver(db, settings, message)
