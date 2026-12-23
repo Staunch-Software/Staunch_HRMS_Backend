@@ -11,6 +11,7 @@ from app.models.appointment_letter import (  # noqa: F401
     AppointmentLetterTemplate,
     AppointmentLetterVersion,
 )
+from app.models.shift import ShiftAssignment, ShiftDefinition
 from app.models.user import AdminUser  # noqa: F401
 from app.models.org import Department, Designation, WorkLocation  # noqa: F401
 from app.models.employee import Employee, EmployeeBankAccount  # noqa: F401
@@ -57,7 +58,7 @@ from app.models.approval_settings import ApprovalSettings  # noqa: F401
 from app.models.audit import AuditLog  # noqa: F401
 from app.models.salary_advance import AdvanceRecovery, SalaryAdvance  # noqa: F401
 from app.models.final_settlement import FinalSettlement, FinalSettlementSettings  # noqa: F401
-from app.models.email import EmailMessage, EmailSettings  # noqa: F401
+from app.models.email import EmailMessage, EmailSender, EmailSettings  # noqa: F401
 from app.models.resignation import (  # noqa: F401
     ResignationDocument,
     ResignationDocumentApproval,
@@ -108,6 +109,8 @@ __all__ = [
     "AttendanceSyncRun",
     "AttendanceOverride",
     "AttendanceDevice",
+    "ShiftDefinition",
+    "ShiftAssignment",
     "AttendancePolicy",
     "Holiday",
     "SaturdayOff",
@@ -131,6 +134,7 @@ __all__ = [
     "AdvanceRecovery",
     "FinalSettlement",
     "FinalSettlementSettings",
+    "EmailSender",
     "EmailSettings",
     "EmailMessage",
     "BankIntegration",

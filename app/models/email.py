@@ -22,6 +22,10 @@ STATUS_FAILED = "FAILED"
 STATUS_SKIPPED = "SKIPPED"
 MESSAGE_STATUSES = (STATUS_QUEUED, STATUS_SENT, STATUS_FAILED, STATUS_SKIPPED)
 MAX_ATTEMPTS = 3
+MAX_SENDERS = 20
+
+CATEGORY_ANNOUNCEMENT = "HR_ANNOUNCEMENT"
+CATEGORY_HR_MESSAGE = "HR_MESSAGE"
 
 EMAIL_DEFAULTS = {
     "enabled": False,
@@ -69,6 +73,20 @@ class EmailSettings(Base, TimestampMixin):
     updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True)
 
 
+class EmailSender(Base, TimestampMixin):
+    """An extra mailbox of this customer that HR may send from. The main
+    mailbox (EmailSettings.from_address) is not listed here."""
+    __tablename__ = "email_senders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Stored lower case.
+    address: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    display_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # At most one: one-to-one HR messages are sent from it (else the main mailbox).
+    use_for_direct: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True)
+
+
 class EmailMessage(Base):
     __tablename__ = "email_messages"
     __table_args__ = (
@@ -78,6 +96,8 @@ class EmailMessage(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     to_address: Mapped[str] = mapped_column(String(255), nullable=False)
+    # One of the EmailSender addresses; blank means the main mailbox.
+    sender_address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     cc: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     subject: Mapped[str] = mapped_column(String(300), nullable=False)
     html: Mapped[str] = mapped_column(Text, nullable=False)

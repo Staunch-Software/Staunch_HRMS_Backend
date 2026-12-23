@@ -65,6 +65,27 @@ def dashboard(db: Db, access: Access):
               (OpeningVersion.version == Publication.approved_version))
         .where(Opening.tenant_id == tid, Opening.status.in_(("OPEN", "CLOSED")),
                OpeningVersion.deadline < now().date())))
+    # Reuse the tenant-scoped rows above. The dashboard needs counts, not
+    # individual candidate profiles, scorecards or document links.
+    from collections import defaultdict
+    by_vacancy = defaultdict(Counter)
+    for app in apps:
+        by_vacancy[app.opening_id][app.stage] += 1
+    titles = dict(db.execute(select(Opening.id, OpeningVersion.title).join(
+        OpeningVersion, (Opening.id == OpeningVersion.opening_id) &
+        (Opening.current_version == OpeningVersion.version)).where(Opening.tenant_id == tid)).all())
+    pipeline = [dict(id=j.id, title=titles.get(j.id, j.slug), status=j.status,
+                     stages=by_vacancy[j.id], filled=j.filled_count, target=j.target_count)
+                for j in sorted(jobs, key=lambda j: (j.status != "OPEN", -j.id))
+                if j.status == "OPEN" or j.id in by_vacancy]
+    upcoming = db.execute(select(Interview.id, Interview.title, Interview.starts_at, Application.opening_id)
+                          .join(Application, Application.id == Interview.application_id)
+                          .join(Candidate, Candidate.id == Application.candidate_id)
+                          .where(Application.tenant_id == tid, Candidate.tenant_id == tid,
+                                 Candidate.erased.is_(False), Application.active.is_(True),
+                                 Application.stage == "INTERVIEW", Interview.starts_at >= now(),
+                                 Interview.status.in_(("SCHEDULED", "CONFIRMED", "RESCHEDULED")))
+                          .order_by(Interview.starts_at, Interview.id).limit(4)).all()
     return dict(metrics={
         "Board operations needing review": sum(r.state in ("DEAD", "BLOCKED", "REVIEW") for r in issues),
         "Board operations pending": len(overdue),
@@ -93,6 +114,9 @@ def dashboard(db: Db, access: Access):
             Document.tenant_id == tid, Document.status == QUARANTINE)).all()),
         "Files not virus-scanned": len(db.scalars(select(Document.id).where(
             Document.tenant_id == tid, Document.status == UNSCANNED)).all())},
+        pipeline=pipeline,
+        upcoming=[dict(id=i, title=t, starts_at=utc(at), vacancy=titles.get(job_id))
+                  for i, t, at, job_id in upcoming],
         pending=pending, stages=Counter(a.stage for a in apps), sources=Counter(a.first_source for a in apps),
         hires=Counter(a.first_source for a in joined),
         channels=[dict(job=j.slug, channel=p.channel, desired=p.desired, confirmed=p.confirmed,
